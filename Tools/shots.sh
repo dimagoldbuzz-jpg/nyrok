@@ -29,4 +29,5 @@ shot 4-usa dark on "" US
 shot 5-servers-dark dark on servers DE
 shot 6-servers-light light on servers DE
 shot 7-settings-dark dark on settings DE
+shot 8-settings-light light on settings DE
 ls "$out"

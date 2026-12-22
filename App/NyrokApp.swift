@@ -16,7 +16,7 @@ struct NyrokApp: App {
                 .environmentObject(vpn)
                 .environmentObject(pinger)
                 .preferredColorScheme(appearance.scheme)
-                .tint(.ink)
+                .tint(.accent)
         }
         .onChange(of: phase) { phase in
             guard phase == .active else { return }

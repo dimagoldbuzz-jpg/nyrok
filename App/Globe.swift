@@ -6,13 +6,7 @@ struct GlobePlace: Equatable {
     var lon: Double
     var country: String?
     var city: String?
-    var zoom: Double
-}
-
-struct GlobeDot {
-    var position: SIMD3<Float>
-    var country: Float
-    var level: Float
+    var span: Double
 }
 
 struct GlobeUniforms {
@@ -22,7 +16,7 @@ struct GlobeUniforms {
     var land = SIMD4<Float>()
     var active = SIMD4<Float>()
     var town = SIMD4<Float>()
-    var sphere = SIMD4<Float>()
+    var line = SIMD4<Float>()
     var radius: Float = 1
     var distance: Float = 4
     var far: Float = 1
@@ -30,7 +24,7 @@ struct GlobeUniforms {
     var selected: Float = -1
     var rank: Float = 0
     var scale: Float = 1
-    var pad: Float = 0
+    var stroke: Float = 1
 }
 
 enum GlobeShader {
@@ -38,9 +32,10 @@ enum GlobeShader {
     #include <metal_stdlib>
     using namespace metal;
     struct Dot { packed_float3 position; float country; float level; };
+    struct Point { packed_float3 position; float start; };
     struct Uniforms {
-        float3x3 rotation; float2 center; float2 viewport; float4 land; float4 active; float4 town; float4 sphere;
-        float radius; float distance; float far; float near; float selected; float rank; float scale; float pad;
+        float3x3 rotation; float2 center; float2 viewport; float4 land; float4 active; float4 town; float4 line;
+        float radius; float distance; float far; float near; float selected; float rank; float scale; float stroke;
     };
     struct Out { float4 position [[position]]; float2 uv; float4 color; float edge; };
     constant float2 corners[4] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(1, 1) };
@@ -50,13 +45,25 @@ enum GlobeShader {
         return float4(clip.x, -clip.y, 0, 1);
     }
 
-    vertex Out sphereVertex(uint id [[vertex_id]], constant Uniforms &u [[buffer(1)]]) {
+    vertex Out lineVertex(uint id [[vertex_id]], uint index [[instance_id]], const device Point *points [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+        Point first = points[index];
+        Point second = points[index + 1];
+        float3 a = u.rotation * float3(first.position);
+        float3 b = u.rotation * float3(second.position);
         Out out;
-        float rim = u.radius * sqrt((u.distance - 1.0) / (u.distance + 1.0)) + 2.0 * u.scale;
-        out.uv = corners[id];
-        out.position = place(u.center + corners[id] * rim, u);
-        out.color = u.sphere;
-        out.edge = 1.5 / rim * u.scale;
+        out.color = u.line;
+        out.uv = float2(0, corners[id].y);
+        float width = u.stroke * u.scale * 0.5 + 0.7;
+        out.edge = min(0.9, 1.4 / width);
+        out.position = float4(2, 2, 2, 1);
+        if (second.start > 0.5 || a.z < 0.3 || b.z < 0.3) { return out; }
+        float2 from = u.center + float2(a.x, -a.y) * u.radius * (u.distance - 1.0) / (u.distance - a.z);
+        float2 to = u.center + float2(b.x, -b.y) * u.radius * (u.distance - 1.0) / (u.distance - b.z);
+        float2 along = to - from;
+        float size = length(along);
+        along = size > 0.001 ? along / size : float2(1, 0);
+        float2 end = corners[id].x < 0 ? from : to;
+        out.position = place(end + along * corners[id].x * width * 0.4 + float2(-along.y, along.x) * corners[id].y * width, u);
         return out;
     }
 
@@ -65,8 +72,8 @@ enum GlobeShader {
         float3 n = u.rotation * float3(dot.position);
         bool town = dot.level > 1.5;
         float alpha = town ? smoothstep(dot.level - 2.5, dot.level - 1.5, u.rank) : (dot.level < 0.5 ? u.far : u.near);
-        float facing = smoothstep(1.0 / u.distance, 0.62, n.z);
-        float size = town ? 2.1 * u.scale / u.radius : (dot.level < 0.5 ? 0.0078 : 0.0033);
+        float facing = step(0.3, n.z);
+        float size = town ? 2.1 * u.scale / u.radius : (dot.level < 0.5 ? 0.0023 : 0.0014);
         float3 side = normalize(cross(n, abs(n.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0)));
         float3 up = cross(side, n);
         float3 point = n + (side * corners[id].x + up * corners[id].y) * size;
@@ -76,7 +83,7 @@ enum GlobeShader {
         out.position = place(u.center + float2(point.x, -point.y) * u.radius / w, u);
         bool chosen = !town && abs(dot.country - u.selected) < 0.5;
         out.color = town ? u.town : (chosen ? u.active : u.land);
-        out.color.a *= alpha * (chosen ? max(facing, 0.35 * step(1.0 / u.distance, n.z)) : facing);
+        out.color.a *= alpha * facing;
         out.edge = min(0.9, 1.0 / max(size * u.radius / w, 0.5));
         if (out.color.a < 0.004) { out.position = float4(2, 2, 2, 1); }
         return out;
@@ -103,10 +110,13 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     private var commands: MTLCommandQueue?
-    private var spherePipeline: MTLRenderPipelineState?
+    private var linePipeline: MTLRenderPipelineState?
     private var dotPipeline: MTLRenderPipelineState?
     private var dots: MTLBuffer?
-    private var farCount = 0
+    private var lines: MTLBuffer?
+    private var lineCount = 0
+    private var outlines: [Int: Range<Int>] = [:]
+    private var nearCount = 0
     private var landCount = 0
     private var dotCount = 0
     private var codes: [String: Int] = [:]
@@ -125,9 +135,6 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         super.init(frame: .zero, device: MTLCreateSystemDefaultDevice())
         isPaused = true
         enableSetNeedsDisplay = true
-        isOpaque = false
-        backgroundColor = .clear
-        clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         delegate = self
         build()
         labels.isUserInteractionEnabled = false
@@ -142,7 +149,7 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             addGestureRecognizer(gesture)
         }
         isAccessibilityElement = true
-        accessibilityLabel = "Глобус"
+        accessibilityLabel = "Карта"
     }
 
     required init(coder: NSCoder) { fatalError() }
@@ -163,7 +170,7 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             color?.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             return try? device.makeRenderPipelineState(descriptor: descriptor)
         }
-        spherePipeline = pipeline("sphereVertex")
+        linePipeline = pipeline("lineVertex")
         dotPipeline = pipeline("dotVertex")
         guard let url = Bundle.main.url(forResource: "dots", withExtension: "bin", subdirectory: "map"), let data = try? Data(contentsOf: url) else { return }
         codes = Dictionary(uniqueKeysWithValues: Places.shared.countries.enumerated().map { ($1.c, $0) })
@@ -173,7 +180,7 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                 let lat = Double(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self))) / 100
                 let lon = Double(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + 2, as: Int16.self))) / 100
                 let level = bytes[offset + 5]
-                if level == 0 { farCount += 1 }
+                if level == 0 { nearCount += 1 }
                 landCount += 1
                 append(lat, lon, Float(bytes[offset + 4]), Float(level))
             }
@@ -185,9 +192,29 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         }
         dotCount = packed.count / 5
         dots = device.makeBuffer(bytes: packed, length: packed.count * 4)
+        buildLines(device)
     }
 
-    private var radius: CGFloat { min(bounds.width, bounds.height * 0.62) * 0.57 * zoom }
+    private func buildLines(_ device: MTLDevice) {
+        guard let url = Bundle.main.url(forResource: "borders", withExtension: "bin", subdirectory: "map"), let data = try? Data(contentsOf: url) else { return }
+        var packed: [Float] = []
+        packed.reserveCapacity(data.count / 6 * 4)
+        data.withUnsafeBytes { bytes in
+            for offset in stride(from: 0, to: bytes.count - 5, by: 6) {
+                let lat = Double(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self))) / 100
+                let lon = Double(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + 2, as: Int16.self))) / 100
+                let p = SIMD3<Float>(GlobeMath.vector(lat, lon))
+                packed += [p.x, p.y, p.z, Float(bytes[offset + 5])]
+                let country = Int(bytes[offset + 4])
+                outlines[country] = (outlines[country]?.lowerBound ?? lineCount)..<(lineCount + 1)
+                lineCount += 1
+            }
+        }
+        guard lineCount > 1 else { return }
+        lines = device.makeBuffer(bytes: packed, length: packed.count * 4)
+    }
+
+    private var radius: CGFloat { hypot(bounds.width / 2, bounds.height * max(centerY, 1 - centerY)) / 0.68 * zoom }
     private var middle: CGPoint { CGPoint(x: bounds.midX, y: bounds.height * centerY) }
 
     func show(_ target: GlobePlace?, animated: Bool) {
@@ -196,18 +223,18 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         labels.place = target
         guard let target else { setNeedsDisplay(); return }
         spin = .zero
+        let end = max(1, min(2.6, 14 / max(target.span, 0.1)))
         let from = GlobeMath.vector(lat, lon)
         let to = GlobeMath.vector(target.lat, target.lon)
         let angle = acos(max(-1, min(1, simd_dot(from, to))))
         if !animated || UIAccessibility.isReduceMotionEnabled {
-            (lat, lon, zoom) = (target.lat, target.lon, target.zoom)
+            (lat, lon, zoom) = (target.lat, target.lon, end)
             flight = nil
             setNeedsDisplay()
             return
         }
-        let high = min(zoom, target.zoom)
-        let dip = max(0, 1 - 1.05 / high) * min(1, angle / 0.5)
-        flight = Flight(from: from, to: to, angle: angle, startZoom: zoom, endZoom: target.zoom, dip: dip,
+        let dip = (1 - 1 / max(1, min(zoom, end))) * min(1, angle / 0.4)
+        flight = Flight(from: from, to: to, angle: angle, startZoom: zoom, endZoom: end, dip: dip,
                         begin: CACurrentMediaTime(), duration: 1.2 + 1.5 * min(1, angle / 2))
         run()
     }
@@ -270,7 +297,7 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     @objc private func pinch(_ gesture: UIPinchGestureRecognizer) {
         if gesture.state == .began { flight = nil; spin = .zero }
-        zoom = max(0.85, min(16, zoom * gesture.scale))
+        zoom = max(1, min(6, zoom * gesture.scale))
         gesture.scale = 1
         setNeedsDisplay()
     }
@@ -297,31 +324,43 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard bounds.width > 0, let spherePipeline, let dotPipeline, let dots, let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let back = GlobeCanvas.color(dark ? 0x0E0F12 : 0xEFEFF4)
+        clearColor = MTLClearColor(red: Double(back.x), green: Double(back.y), blue: Double(back.z), alpha: 1)
+        guard bounds.width > 0, let linePipeline, let dotPipeline, let dots, let lines, let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
               let buffer = commands?.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         let scale = drawableSize.width / bounds.width
-        let dark = traitCollection.userInterfaceStyle == .dark
         var u = GlobeUniforms()
         u.rotation = GlobeMath.rotation(lat, lon)
         u.center = SIMD2(Float(middle.x * scale), Float(middle.y * scale))
         u.viewport = SIMD2(Float(drawableSize.width), Float(drawableSize.height))
         u.radius = Float(radius * scale)
         u.scale = Float(scale)
-        u.near = Float(GlobeMath.smooth(1.9, 2.9, zoom))
-        u.far = 1 - Float(GlobeMath.smooth(2.2, 3.1, zoom))
+        u.near = Float(GlobeMath.smooth(1.25, 1.8, zoom))
+        u.far = 1 - Float(GlobeMath.smooth(1.4, 2, zoom))
         u.rank = Float(GlobeMath.townRank(zoom))
         u.selected = Float(place?.country.flatMap { codes[$0] } ?? -1)
-        u.sphere = GlobeCanvas.color(dark ? 0x191A1E : 0xFFFFFF)
-        u.land = GlobeCanvas.color(dark ? 0x63666E : 0xAEB2BA)
-        u.active = GlobeCanvas.color(dark ? 0xF2F3F5 : 0x2B2D33)
+        u.land = GlobeCanvas.color(dark ? 0x3F434B : 0xC3C6CE)
+        u.active = GlobeCanvas.color(dark ? 0xB4B9C4 : 0x6A6E78)
         u.town = GlobeCanvas.color(dark ? 0xC9CCD3 : 0x565A63)
+        u.line = GlobeCanvas.color(dark ? 0x737883 : 0x9094A0)
         encoder.setVertexBytes(&u, length: MemoryLayout<GlobeUniforms>.stride, index: 1)
-        encoder.setRenderPipelineState(spherePipeline)
-        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.setRenderPipelineState(dotPipeline)
         encoder.setVertexBuffer(dots, offset: 0, index: 0)
-        if u.far > 0.01 { encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: farCount) }
-        if u.near > 0.01 { drawRange(encoder, farCount, landCount - farCount) }
+        if u.far > 0.01 { encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: nearCount) }
+        if u.near > 0.01 { drawRange(encoder, nearCount, landCount - nearCount) }
+        encoder.setRenderPipelineState(linePipeline)
+        encoder.setVertexBuffer(lines, offset: 0, index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: lineCount - 1)
+        if let outline = outlines[Int(u.selected)], outline.count > 1 {
+            u.line = GlobeCanvas.color(0x0088FF)
+            u.stroke = 1.8
+            encoder.setVertexBytes(&u, length: MemoryLayout<GlobeUniforms>.stride, index: 1)
+            encoder.setVertexBufferOffset(outline.lowerBound * 16, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: outline.count - 1)
+        }
+        encoder.setRenderPipelineState(dotPipeline)
+        encoder.setVertexBuffer(dots, offset: 0, index: 0)
         if u.rank > -0.5 { drawRange(encoder, landCount, dotCount - landCount) }
         encoder.endEncoding()
         buffer.present(drawable)
@@ -375,7 +414,7 @@ enum GlobeMath {
         lon > 180 ? lon - 360 : lon < -180 ? lon + 360 : lon
     }
 
-    static func townRank(_ zoom: Double) -> Double { log2(max(zoom, 0.5)) * 2.6 - 2.2 }
+    static func townRank(_ zoom: Double) -> Double { log2(max(zoom, 1)) * 2.6 + 1 }
 
     static func project(_ p: SIMD3<Float>, _ center: CGPoint, _ radius: CGFloat) -> CGPoint? {
         guard Double(p.z) > 1 / distance + 0.12 else { return nil }
@@ -450,17 +489,16 @@ final class GlobeLabels: UIView {
             let label = pool[key] ?? make(key, item)
             label.frame = frame
             label.textColor = UIColor(hex: item.isCountry ? (dark ? 0xE4E6EA : 0x2B2D33) : (dark ? 0xA6AAB3 : 0x5C606A))
-            label.shadowColor = UIColor(hex: dark ? 0x191A1E : 0xFFFFFF)
+            label.shadowColor = UIColor(hex: dark ? 0x0E0F12 : 0xEFEFF4)
             label.alpha = min(1, max(0, (CGFloat(turned.z) - 0.4) * 5))
             return true
         }
         if !isMoving {
-            let shown = zoom < 1.4 ? 8 : zoom < 2.4 ? 16 : 40
-            for item in countries.prefix(shown == 40 ? countries.count : shown * 2) where !put(item, shown == 40 ? 14 : shown) { break }
+            for item in countries where !put(item, 12) { break }
             let rank = Int(GlobeMath.townRank(zoom).rounded(.down))
             if rank >= 0 {
                 for city in cities {
-                    if city.rank > rank || !put(city.item, 36) { break }
+                    if city.rank > rank || !put(city.item, 26) { break }
                 }
             }
         }
@@ -487,13 +525,13 @@ final class GlobeLabels: UIView {
             ring.isHidden = true
             return
         }
-        let color = isOnline ? UIColor(hex: 0x2A78FF) : UIColor(hex: dark ? 0x9A9EA7 : 0x686C74)
+        let color = isOnline ? UIColor(hex: 0x0088FF) : UIColor(hex: dark ? 0x9A9EA7 : 0x686C74)
         marker.isHidden = false
         ring.isHidden = !isOnline
         marker.center = point
         ring.center = point
         marker.backgroundColor = color
-        marker.layer.borderColor = UIColor(hex: dark ? 0x191A1E : 0xFFFFFF).cgColor
+        marker.layer.borderColor = UIColor.white.cgColor
         ring.backgroundColor = color.withAlphaComponent(0.22)
         taken.append(CGRect(x: point.x - 7, y: point.y - 7, width: 14, height: 14))
     }

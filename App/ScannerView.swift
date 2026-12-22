@@ -24,7 +24,7 @@ struct ScannerView: View {
             }
             .navigationTitle("Наведи на QR")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
         }
         .task { isAllowed = await AVCaptureDevice.requestAccess(for: .video) }
     }

@@ -16,16 +16,20 @@ struct HomeView: View {
     var body: some View {
         ZStack {
             Color.back.ignoresSafeArea()
-            Globe(place: shown.flatMap(place), isOnline: vpn.state == .on, centerY: 0.4).ignoresSafeArea()
+            Globe(place: shown.flatMap(place), isOnline: vpn.state == .on, centerY: 0.42).ignoresSafeArea()
             VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Button { sheet = .settings } label: {
-                        Image(systemName: "gearshape").font(.system(size: 20)).frame(width: 44, height: 44).contentShape(Rectangle())
+                ZStack {
+                    status.padding(.horizontal, 16).frame(minHeight: 44).glass(Capsule())
+                    HStack {
+                        Spacer()
+                        Button { sheet = .settings } label: {
+                            Image(systemName: "gearshape").font(.system(size: 19)).frame(width: 44, height: 44).glass(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Настройки")
                     }
-                    .accessibilityLabel("Настройки")
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
                 Spacer()
                 panel
             }
@@ -50,8 +54,12 @@ struct HomeView: View {
     }
 
     private var panel: some View {
-        VStack(spacing: 14) {
-            status
+        VStack(spacing: 12) {
+            if let problem = vpn.problem {
+                Text(problem).font(.subheadline).foregroundStyle(Color.bad).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                    .glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            }
             Button { sheet = .servers } label: {
                 HStack(spacing: 12) {
                     if let server = store.selected {
@@ -68,17 +76,18 @@ struct HomeView: View {
                     }
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.soft)
                 }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 60)
-                .background(Color.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 64)
                 .contentShape(Rectangle())
+                .glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
             }
             .buttonStyle(.plain)
             if store.selected != nil {
                 Button { Task { await vpn.toggle(store.selected) } } label: {
-                    Text(action).font(.headline).frame(maxWidth: .infinity, minHeight: 56)
-                        .foregroundStyle(vpn.state == .off ? Color.back : Color.ink)
-                        .background(vpn.state == .off ? Color.ink : Color.line, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    Text(action).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 52)
+                        .foregroundStyle(vpn.state == .off ? Color.white : Color.ink)
+                        .contentShape(Capsule())
+                        .glass(Capsule(), tint: vpn.state == .off ? .accent : nil)
                 }
                 .buttonStyle(.plain)
                 .disabled(vpn.state == .stopping)
@@ -89,20 +98,16 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var status: some View {
-        if let problem = vpn.problem {
-            Text(problem).font(.subheadline).foregroundStyle(Color.bad).multilineTextAlignment(.center).textSelection(.enabled)
-        } else {
-            switch vpn.state {
-            case .off: Text("Не подключено").font(.subheadline).foregroundStyle(Color.soft)
-            case .connecting: Text("Подключаюсь").font(.subheadline).foregroundStyle(Color.soft)
-            case .stopping: Text("Отключаюсь").font(.subheadline).foregroundStyle(Color.soft)
-            case .on:
-                HStack(spacing: 6) {
-                    Text("Подключено").foregroundStyle(Color.good)
-                    if let since = vpn.since { Text(since, style: .timer).monospacedDigit().foregroundStyle(Color.soft) }
-                }
-                .font(.subheadline)
+        switch vpn.state {
+        case .off: Text("Не подключено").font(.subheadline.weight(.medium))
+        case .connecting: Text("Подключаюсь").font(.subheadline.weight(.medium))
+        case .stopping: Text("Отключаюсь").font(.subheadline.weight(.medium))
+        case .on:
+            HStack(spacing: 6) {
+                Text("Подключено").foregroundStyle(Color.good)
+                if let since = vpn.since { Text(since, style: .timer).monospacedDigit().fixedSize() }
             }
+            .font(.subheadline.weight(.medium))
         }
     }
 
@@ -125,21 +130,6 @@ struct HomeView: View {
     private func place(_ server: Server) -> GlobePlace? {
         guard let country = Places.shared.country(server.country) else { return nil }
         let city = Places.shared.city(server.city, in: country.c)
-        return GlobePlace(lat: city?.lat ?? country.lat, lon: city?.lon ?? country.lon, country: country.c, city: city?.n, zoom: Zoom.fit(country.c))
-    }
-}
-
-enum Zoom {
-    private static let counts: [Int: Int] = {
-        guard let url = Bundle.main.url(forResource: "dots", withExtension: "bin", subdirectory: "map"), let data = try? Data(contentsOf: url) else { return [:] }
-        var counts: [Int: Int] = [:]
-        for offset in stride(from: 0, to: data.count - 5, by: 6) where data[offset + 5] == 1 { counts[Int(data[offset + 4]), default: 0] += 1 }
-        return counts
-    }()
-
-    static func fit(_ code: String) -> Double {
-        guard let index = Places.shared.countries.firstIndex(where: { $0.c == code }) else { return 2 }
-        let degrees = Double(counts[index] ?? 1).squareRoot() * 0.55
-        return max(1.5, min(6.5, 24 / degrees))
+        return GlobePlace(lat: city?.lat ?? country.lat, lon: city?.lon ?? country.lon, country: country.c, city: city?.n, span: country.s)
     }
 }

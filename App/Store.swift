@@ -13,6 +13,19 @@ struct Subscription: Codable, Identifiable, Equatable {
     var updated: Date?
 
     var visible: [Server] { servers.filter { !hidden.contains($0.id) } }
+    var isExpired: Bool { expires.map { $0 < Date() } ?? false }
+    var day: String? { expires?.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "ru"))) }
+    var part: Double? { total.flatMap { $0 > 0 ? Double(used ?? 0) / Double($0) : nil } }
+    var traffic: String? {
+        guard let used else { return nil }
+        guard let total, total > 0 else { return "\(Subscription.gigabytes(used)) ГБ, без лимита" }
+        return "\(Subscription.gigabytes(used)) из \(Subscription.gigabytes(total)) ГБ"
+    }
+
+    private static func gigabytes(_ bytes: Int64) -> String {
+        let value = Double(bytes) / 1_073_741_824
+        return value.formatted(.number.precision(.fractionLength(0...(value < 10 ? 1 : 0))).locale(Locale(identifier: "ru")))
+    }
 }
 
 enum StoreError: LocalizedError {
@@ -53,6 +66,7 @@ final class Store: ObservableObject {
     }
 
     var servers: [Server] { subscriptions.flatMap(\.visible) }
+    var current: Subscription? { subscriptions.first { $0.servers.contains { $0.id == selected?.id } } ?? subscriptions.first }
     var selected: Server? { servers.first { $0.id == selectedID } ?? servers.first }
 
     private func save() {

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var vpn: VPN
+    @EnvironmentObject private var store: Store
+    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @AppStorage(Key.appearance) private var appearance = Appearance.system
     @AppStorage(Key.mode) private var mode = Mode.all
@@ -14,54 +16,108 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Тема", selection: $appearance) { ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    profile.frame(maxWidth: .infinity).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                }
+                if let item = store.current, item.day != nil || item.traffic != nil {
+                    Section {
+                        if let day = item.day { LabeledValue(label: item.isExpired ? "закончилась" : "действует до", value: day, color: item.isExpired ? .bad : .accent) }
+                        if let traffic = item.traffic {
+                            VStack(spacing: 10) {
+                                LabeledValue(label: "трафик", value: traffic)
+                                if let part = item.part { TrafficBar(part: part) }
+                            }
+                        }
+                        if let server = store.selected { LabeledValue(label: "сервер", value: server.title) }
+                    }
                 }
                 Section {
-                    Picker("Режим", selection: $mode) {
-                        Text("Всё через VPN").tag(Mode.all)
-                        Text("Россия напрямую").tag(Mode.russiaDirect)
-                    }
-                    Picker("DNS", selection: $resolver) {
+                    Picker(selection: $appearance) { ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) } } label: { RowLabel("Тема", "circle.lefthalf.filled", 0x32ADE6) }
+                }
+                Section {
+                    Picker(selection: $mode) {
+                        Text("Всё").tag(Mode.all)
+                        Text("Кроме России").tag(Mode.russiaDirect)
+                    } label: { RowLabel("Через VPN", "arrow.triangle.branch", 0x34C759) }
+                    Picker(selection: $resolver) {
                         Text("Cloudflare").tag(Resolver.cloudflare)
                         Text("Google").tag(Resolver.google)
-                        Text("AdGuard, без рекламы").tag(Resolver.adguard)
-                    }
-                    Toggle("Автоподключение", isOn: $onDemand).tint(Color.good)
+                        Text("AdGuard").tag(Resolver.adguard)
+                    } label: { RowLabel("DNS", "network", 0x0A84FF) }
+                    Toggle(isOn: $onDemand) { RowLabel("Автоподключение", "bolt.fill", 0xFF9F0A) }.tint(Color(UIColor(hex: 0x34C759)))
                 } footer: {
                     Text("Применится при следующем подключении")
                 }
                 Section {
-                    Picker("Обновлять подписки", selection: $interval) {
+                    Picker(selection: $interval) {
                         Text("Раз в час").tag(1)
                         Text("Раз в 12 часов").tag(12)
                         Text("Раз в сутки").tag(24)
                         Text("Вручную").tag(0)
-                    }
-                    Toggle("ID устройства провайдеру", isOn: $sendsDevice).tint(Color.good)
+                    } label: { RowLabel("Обновление", "arrow.clockwise", 0xAF52DE) }
+                    Toggle(isOn: $sendsDevice) { RowLabel("ID устройства", "iphone", 0x5E5CE6) }.tint(Color(UIColor(hex: 0x34C759)))
                 } footer: {
-                    Text("Нужен подпискам с лимитом устройств. Это случайный номер, не номер телефона")
+                    Text("ID нужен подпискам с лимитом устройств. Это случайный номер, не номер телефона")
                 }
                 Section {
-                    NavigationLink("Журнал") { JournalView() }
+                    NavigationLink { JournalView() } label: { RowLabel("Журнал", "doc.text", 0x8E8E93) }
                 }
                 Section {
-                    if let source = About.source { Link("Исходный код", destination: source) }
-                    if let channel = About.channel { Link("Канал разработчика", destination: channel) }
-                    if let contact = About.contact { Link("Связь со мной", destination: contact) }
+                    if let source = About.source { Link(destination: source) { RowLabel("Исходный код", "chevron.left.forwardslash.chevron.right", 0x8E8E93) } }
+                    if let channel = About.channel { Link(destination: channel) { RowLabel("Канал разработчика", "megaphone.fill", 0xFF9F0A) } }
+                    if let contact = About.contact { Link(destination: contact) { RowLabel("Связь со мной", "paperplane.fill", 0x0A84FF) } }
                 } footer: {
                     Text("Nyrok \(About.version), Xray \(About.engine)")
                 }
             }
-            .listRowBackground(Color.raised)
+            .tint(Color.soft)
             .scrollContentBackground(.hidden)
             .background(Color.back)
             .navigationTitle("Настройки")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CloseButton { dismiss() } } }
         }
-        .foregroundStyle(Color.ink)
         .preferredColorScheme(appearance.scheme)
         .onChange(of: appearance) { $0.applyIcon() }
+    }
+
+    private var profile: some View {
+        VStack(spacing: 4) {
+            Image("Mark").resizable().scaledToFit().padding(20).frame(width: 100, height: 100).background(Color.raised, in: Circle())
+                .accessibilityHidden(true)
+                .padding(.bottom, 8)
+            Text(store.current?.title ?? "Nyrok").font(.system(size: 28, weight: .medium)).foregroundStyle(Color.ink).lineLimit(1)
+            Text(caption).font(.system(size: 17)).foregroundStyle(Color.soft)
+            if let item = store.current, let url = item.url {
+                HStack(spacing: 8) {
+                    tile("обновить", "arrow.clockwise") { Task { try? await store.refresh(item.id) } }
+                        .disabled(store.updating.contains(item.id))
+                    tile("ссылка", "link") { UIPasteboard.general.string = url.absoluteString }
+                    if let support = item.support { tile("поддержка", "questionmark.circle") { openURL(support) } }
+                }
+                .padding(.top, 16)
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private var caption: String {
+        guard let item = store.current else { return "Подписки пока нет" }
+        if store.updating.contains(item.id) { return "обновляется" }
+        return item.isExpired ? "подписка закончилась" : vpn.state == .on ? "подключено" : "не подключено"
+    }
+
+    private func tile(_ title: String, _ icon: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 20, weight: .medium)).frame(height: 24)
+                Text(title).font(.system(size: 11))
+            }
+            .foregroundStyle(Color.accent)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .contentShape(Rectangle())
+            .glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }
 

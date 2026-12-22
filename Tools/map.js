@@ -4,8 +4,8 @@ const [, , countriesFile, placesFile, outDir] = process.argv;
 const RAD = Math.PI / 180;
 const FIX = { 'N. Cyprus': 'CY', 'Somaliland': 'SO', 'Siachen Glacier': 'IN' };
 const SHORT = {"CN":"Китай","AE":"ОАЭ","KR":"Южная Корея","KP":"КНДР","CD":"ДР Конго","CF":"ЦАР","DO":"Доминикана","XK":"Косово","PG":"Папуа Новая Гвинея"};
-const FAR_STEP = 1.3;
 const NEAR_STEP = 0.55;
+const FINE_STEP = 0.3;
 
 const features = JSON.parse(fs.readFileSync(countriesFile)).features;
 const shapes = features.map(f => {
@@ -25,10 +25,19 @@ const shapes = features.map(f => {
   };
 });
 
+function span(polys) {
+  const sizes = polys.map(p => {
+    const [w, s, e, n] = p.box;
+    return [(e - w) * Math.cos((s + n) / 2 * RAD), n - s];
+  });
+  const [width, height] = sizes.reduce((a, b) => a[0] * a[1] > b[0] * b[1] ? a : b);
+  return +Math.max(width, height, 0.1).toFixed(2);
+}
+
 const codes = [...new Set(shapes.map(s => s.code))].sort();
 const countries = codes.map(code => {
   const s = shapes.find(x => x.code === code && x.main) || shapes.find(x => x.code === code);
-  return { c: code, n: SHORT[code] || s.ru, e: s.en, lat: +s.lat.toFixed(2), lon: +s.lon.toFixed(2) };
+  return { c: code, n: SHORT[code] || s.ru, e: s.en, lat: +s.lat.toFixed(2), lon: +s.lon.toFixed(2), s: span(s.polys) };
 });
 const indexOf = Object.fromEntries(codes.map((c, i) => [c, i]));
 
@@ -68,15 +77,44 @@ function grid(step, level) {
   return out;
 }
 
-const far = grid(FAR_STEP, 0);
-const near = grid(NEAR_STEP, 1);
-const dots = far.concat(near);
+const near = grid(NEAR_STEP, 0);
+const fine = grid(FINE_STEP, 1);
+const dots = near.concat(fine);
 const buf = Buffer.alloc(dots.length * 6);
 dots.forEach(([lat, lon, c, level], i) => {
   buf.writeInt16LE(Math.round(lat * 100), i * 6);
   buf.writeInt16LE(Math.round(lon * 100), i * 6 + 2);
   buf.writeUInt8(c, i * 6 + 4);
   buf.writeUInt8(level, i * 6 + 5);
+});
+
+const lines = [];
+const isSeam = (a, b) => (Math.abs(a[0]) > 179.98 && Math.abs(b[0]) > 179.98) || (a[1] < -89.5 && b[1] < -89.5);
+for (const code of codes) {
+  for (const s of shapes.filter(x => x.code === code)) {
+    for (const ring of s.polys.flatMap(p => p.rings)) {
+      let last = null;
+      ring.forEach((point, i) => {
+        const before = ring[i - 1];
+        const isStart = !before || isSeam(before, point);
+        const parts = isStart ? 1 : Math.ceil(Math.max(Math.abs(point[0] - before[0]), Math.abs(point[1] - before[1])));
+        for (let k = 1; k <= Math.max(1, parts); k++) {
+          const at = isStart ? point : [0, 1].map(j => before[j] + (point[j] - before[j]) * k / parts);
+          const packed = at.map(v => Math.round(v * 100));
+          if (!isStart && last && packed[0] === last[0] && packed[1] === last[1]) continue;
+          lines.push([packed[1], packed[0], indexOf[code], isStart ? 1 : 0]);
+          last = packed;
+        }
+      });
+    }
+  }
+}
+const borders = Buffer.alloc(lines.length * 6);
+lines.forEach(([lat, lon, c, start], i) => {
+  borders.writeInt16LE(lat, i * 6);
+  borders.writeInt16LE(lon, i * 6 + 2);
+  borders.writeUInt8(c, i * 6 + 4);
+  borders.writeUInt8(start, i * 6 + 5);
 });
 
 const cities = JSON.parse(fs.readFileSync(placesFile)).features.map(f => {
@@ -89,6 +127,7 @@ const cities = JSON.parse(fs.readFileSync(placesFile)).features.map(f => {
 
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'dots.bin'), buf);
+fs.writeFileSync(path.join(outDir, 'borders.bin'), borders);
 fs.writeFileSync(path.join(outDir, 'countries.json'), JSON.stringify(countries));
 fs.writeFileSync(path.join(outDir, 'cities.json'), JSON.stringify(cities));
-console.log({ far: far.length, near: near.length, countries: countries.length, cities: cities.length });
+console.log({ near: near.length, fine: fine.length, lines: lines.length, countries: countries.length, cities: cities.length });

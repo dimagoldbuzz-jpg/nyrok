@@ -6,6 +6,7 @@ struct Country: Decodable {
     let e: String
     let lat: Double
     let lon: Double
+    let s: Double
 }
 
 struct City: Decodable {

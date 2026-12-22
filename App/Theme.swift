@@ -37,14 +37,15 @@ enum Appearance: String, CaseIterable {
 }
 
 extension Color {
-    static let back = dynamic(0xF1F2F4, 0x121316)
-    static let raised = dynamic(0xFFFFFF, 0x1D1E22)
-    static let line = dynamic(0xDFE1E5, 0x2A2C31)
-    static let ink = dynamic(0x16171A, 0xF2F3F5)
-    static let soft = dynamic(0x686C74, 0x9A9EA7)
+    static let accent = dynamic(0x0088FF, 0x0088FF)
+    static let back = dynamic(0xEFEFF4, 0x000000)
+    static let raised = dynamic(0xFFFFFF, 0x1C1C1D)
+    static let line = dynamic(0xE5E5EA, 0x313135)
+    static let ink = dynamic(0x000000, 0xFFFFFF)
+    static let soft = dynamic(0x8E8E93, 0x98989E)
     static let good = dynamic(0x1E9E55, 0x3CCB7A)
     static let middling = dynamic(0xB07A00, 0xE8B23A)
-    static let bad = dynamic(0xD13B3B, 0xF0625F)
+    static let bad = dynamic(0xFF3B30, 0xEB5545)
 
     private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(UIColor { UIColor(hex: $0.userInterfaceStyle == .dark ? dark : light) })
@@ -99,5 +100,77 @@ struct PingLabel: View {
             }
         }
         .font(.subheadline.monospacedDigit())
+    }
+}
+
+extension View {
+    @ViewBuilder func glass<S: Shape>(_ shape: S, tint: Color? = nil) -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular.tint(tint).interactive(), in: shape)
+        } else {
+            background { tint.map { AnyView(shape.fill($0)) } ?? AnyView(shape.fill(.ultraThinMaterial)) }
+                .overlay { shape.stroke(.white.opacity(0.18), lineWidth: 0.5) }
+        }
+    }
+}
+
+struct CloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: "xmark") }.tint(Color.ink).accessibilityLabel("Закрыть")
+    }
+}
+
+struct RowLabel: View {
+    let title: String
+    let icon: String
+    let color: UInt32
+
+    init(_ title: String, _ icon: String, _ color: UInt32) {
+        self.title = title
+        self.icon = icon
+        self.color = color
+    }
+
+    var body: some View {
+        HStack(spacing: 13) {
+            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(Color(UIColor(hex: color)), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+            Text(title).foregroundStyle(Color.ink)
+        }
+    }
+}
+
+struct LabeledValue: View {
+    let label: String
+    let value: String
+    var color = Color.accent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.system(size: 14)).foregroundStyle(Color.ink)
+            Text(value).font(.system(size: 17)).foregroundStyle(color).lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .contextMenu { Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = value } }
+    }
+}
+
+struct TrafficBar: View {
+    let part: Double
+
+    var body: some View {
+        GeometryReader { space in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.line)
+                Capsule().fill(part < 0.9 ? Color.accent : Color.bad).frame(width: max(4, space.size.width * min(1, part)))
+            }
+        }
+        .frame(height: 4)
+        .accessibilityHidden(true)
     }
 }

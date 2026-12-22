@@ -474,7 +474,8 @@ final class GlobeLabels: UIView {
         var taken: [CGRect] = []
         var kept = Set<String>()
         placeMarker(rotation, center, radius, dark, &taken)
-        let visible = bounds.insetBy(dx: 8, dy: 0)
+        let safe = window?.safeAreaInsets ?? .zero
+        let visible = bounds.inset(by: UIEdgeInsets(top: safe.top + 56, left: 8, bottom: safe.bottom + 152, right: 8))
         func put(_ item: Item, _ limit: Int) -> Bool {
             guard kept.count < limit else { return false }
             let turned = rotation * item.position

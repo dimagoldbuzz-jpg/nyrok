@@ -73,6 +73,7 @@ struct Flag: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: size * 0.22, style: .continuous).strokeBorder(Color.ink.opacity(0.12), lineWidth: 0.5) }
         .accessibilityHidden(true)
     }
 

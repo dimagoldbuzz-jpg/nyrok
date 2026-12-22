@@ -135,7 +135,7 @@ func TestTunnel(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer Stop()
-			client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+			client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 			get := func(path string) []byte {
 				request, _ := http.NewRequest("GET", "http://1.2.3.4"+path, nil)
 				request.Host = "example.com"

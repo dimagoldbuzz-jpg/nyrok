@@ -20,7 +20,7 @@ let links: [String: String] = [
     "ws-tls": "vless://\(id)@us.example.com:443?type=ws&path=%2Fws&security=tls#USA",
     "grpc-reality": "vless://\(id)@1.2.3.4:443?type=grpc&serviceName=api&mode=multi&security=reality&sni=www.apple.com&pbk=\(key)&sid=#Grpc",
     "httpupgrade": "vless://\(id)@[2001:db8::1]:8443?type=httpupgrade&path=%2Fup&security=tls&sni=a.example.com#V6",
-    "http-header": "vless://\(id)@a.example.com:80?type=tcp&headerType=http&host=a.example.com&path=%2F&security=none&encryption=none#Header",
+    "http-header": "vless://\(id)@10.0.0.5:80?type=tcp&headerType=http&host=a.example.com&path=%2F&security=none&encryption=none#Header",
     "trojan-tls": "trojan://p%40ss@fi.example.com:443?sni=fi.example.com&fp=safari#Helsinki",
     "hysteria": "hy2://secret@jp.example.com:443/?sni=jp.example.com&obfs=salamander&obfs-password=mask&pinSHA256=\(pin)#Tokyo",
     "shadowsocks-2022": "ss://" + Data("2022-blake3-aes-256-gcm:\(Data(repeating: 7, count: 32).base64EncodedString())".utf8).base64EncodedString() + "@se.example.com:8388#SS",
@@ -54,6 +54,8 @@ expect(Import.servers(from: plain).count == links.count, "plain list")
 expect(Import.servers(from: Data(plain.utf8).base64EncodedString()).count == links.count, "base64 list")
 expect(Import.servers(from: "vless://broken\nhello\nkcp://a@b:1").isEmpty, "junk is ignored")
 expect(Import.servers(from: "<html>404</html>").isEmpty, "html is ignored")
+expect(Import.servers(from: "vless://\(id)@a.example.com:80?type=tcp&security=none#Open").isEmpty, "open vless is refused")
+expect(Address.isPrivate("172.31.0.1") && !Address.isPrivate("172.32.0.1") && !Address.isPrivate("8.8.8.8"), "private addresses")
 let swapped = try Config.mapAddresses(try Config.build(server: Import.servers(from: links["reality"]!)[0], mode: .all, resolver: .google)) { $0 == "de.example.com" ? "9.9.9.9" : $0 }
 expect(swapped.contains("\"address\":\"9.9.9.9\"") && !swapped.contains("de.example.com"), "address is replaced")
 print(failures == 0 ? "ok \(links.count) links" : "\(failures) failed")

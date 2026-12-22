@@ -71,6 +71,7 @@ final class Store: ObservableObject {
             subscriptions.append(loaded)
         } else {
             let found = Import.servers(from: clean).map(Loader.located)
+            if found.isEmpty, clean.contains("://"), !clean.contains(where: \.isNewline) { _ = try Link(clean).server() }
             guard !found.isEmpty else { throw StoreError.nothing }
             var own = subscriptions.first { $0.url == nil } ?? Subscription(title: Store.ownTitle)
             let fresh = found.filter { server in !own.servers.contains { $0.id == server.id } }

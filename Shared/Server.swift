@@ -3,11 +3,13 @@ import Foundation
 enum LinkError: LocalizedError {
     case unsupported(String)
     case broken
+    case open(String)
 
     var errorDescription: String? {
         switch self {
         case .unsupported(let what): return "Не поддерживается: \(what)"
         case .broken: return "Ссылка повреждена"
+        case .open(let what): return "\(what) без шифрования не поддерживается, Xray такое запретил"
         }
     }
 }
@@ -132,6 +134,17 @@ enum JSONServer {
 }
 
 enum Address {
+    static func isPrivate(_ host: String) -> Bool {
+        var v4 = in_addr()
+        if inet_pton(AF_INET, host, &v4) == 1 {
+            let value = UInt32(bigEndian: v4.s_addr)
+            return value >> 24 == 10 || value >> 24 == 127 || value >> 20 == 0xAC1 || value >> 16 == 0xC0A8 || value >> 16 == 0xA9FE
+        }
+        let name = host.lowercased()
+        if name.contains(":") { return name == "::1" || name.hasPrefix("fc") || name.hasPrefix("fd") || name.hasPrefix("fe80") }
+        return name == "localhost" || [".local", ".lan", ".internal", ".home.arpa"].contains { name.hasSuffix($0) }
+    }
+
     static func isIP(_ host: String) -> Bool {
         var v4 = in_addr()
         var v6 = in6_addr()

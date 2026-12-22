@@ -95,6 +95,7 @@ struct Link {
             settings["encryption"] = value("encryption") ?? "none"
             if let flow = value("flow") { settings["flow"] = flow }
             stream = try transport()
+            if value("encryption") ?? "none" == "none" { try requireSecurity(stream, "VLESS") }
         case "vmess":
             settings["id"] = user
             settings["security"] = value("scy") ?? "auto"
@@ -102,6 +103,7 @@ struct Link {
         case "trojan":
             settings["password"] = user
             stream = try transport(security: "tls")
+            try requireSecurity(stream, "Trojan")
         case "shadowsocks":
             if value("plugin") != nil { throw LinkError.unsupported("плагин Shadowsocks") }
             let secret = user.contains(":") ? user : Base64.text(user) ?? ""
@@ -126,6 +128,10 @@ struct Link {
         var result: JSON = ["tag": Config.proxyTag, "protocol": name, "settings": settings]
         if let stream { result["streamSettings"] = JSONServer.named(stream, host: host) }
         return result
+    }
+
+    private func requireSecurity(_ stream: JSON?, _ what: String) throws {
+        if stream?["security"] as? String == "none", !Address.isPrivate(host) { throw LinkError.open(what) }
     }
 
     private func tls() -> JSON {

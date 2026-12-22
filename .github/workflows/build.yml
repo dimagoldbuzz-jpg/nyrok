@@ -9,44 +9,6 @@ permissions:
 env:
   XRAY: 676eaf66f8f05d4d558ee7a74b4736623d3feeb9
 jobs:
-  check:
-    runs-on: macos-15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.27"
-          cache-dependency-path: Core/go.mod
-      - name: Ссылки и настройки
-        run: |
-          swiftc -o /tmp/check Shared/*.swift Tools/check/main.swift
-          /tmp/check /tmp/configs
-      - name: Трафик через туннель
-        working-directory: Core
-        run: |
-          go get github.com/xtls/xray-core@$XRAY
-          go mod tidy
-          go test -c -o /tmp/engine.test .
-          export NYROK_CONFIGS=/tmp/configs
-          failed=0
-          /tmp/engine.test -test.run TestConfigsBuild || failed=1
-          sudo -E /tmp/engine.test -test.v -test.run TestDNSThroughTunnel -test.timeout 1m || failed=1
-          for link in live-vless live-shadowsocks live-trojan live-vmess live-vless-russiaDirect; do
-            NYROK_LINK=$link sudo -E /tmp/engine.test -test.v -test.run TestTunnel -test.timeout 1m > /tmp/log 2>&1 || failed=1
-            grep -E "RESULT|FAIL|engine_test|panic" /tmp/log || true
-          done
-          exit $failed
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: go-sum
-          path: |
-            Core/go.mod
-            Core/go.sum
-          retention-days: 3
   app:
     strategy:
       fail-fast: false
@@ -81,7 +43,7 @@ jobs:
       - id: engine
         if: steps.race.outputs.go == 'true'
         run: test -d Frameworks/Engine.xcframework && echo "ready=true" >> "$GITHUB_OUTPUT" || echo "ready=false" >> "$GITHUB_OUTPUT"
-      - if: steps.engine.outputs.ready == 'false'
+      - if: steps.race.outputs.go == 'true'
         uses: actions/setup-go@v5
         with:
           go-version: "1.27"
@@ -95,6 +57,9 @@ jobs:
           go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
           go get golang.org/x/mobile/bind@latest
           gomobile bind -target ios,iossimulator -iosversion 16.0 -trimpath -ldflags "-s -w" -o ../Frameworks/Engine.xcframework .
+      - name: Проверки в фоне
+        if: steps.race.outputs.go == 'true'
+        run: nohup bash -c './Tools/tests.sh > /tmp/tests.log 2>&1; echo $? > /tmp/tests.code' > /dev/null 2>&1 &
       - run: brew install --quiet xcodegen && xcodegen generate
         if: steps.race.outputs.go == 'true'
       - name: IPA
@@ -128,3 +93,18 @@ jobs:
           path: shots
           retention-days: 14
           if-no-files-found: ignore
+      - name: Итог проверок
+        if: always() && steps.race.outputs.go == 'true'
+        run: |
+          for i in $(seq 1 120); do test -f /tmp/tests.code && break; sleep 5; done
+          cat /tmp/tests.log
+          exit "$(cat /tmp/tests.code)"
+      - if: always() && steps.race.outputs.go == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          overwrite: true
+          name: go-sum
+          path: |
+            Core/go.mod
+            Core/go.sum
+          retention-days: 3

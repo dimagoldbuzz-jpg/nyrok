@@ -21,8 +21,8 @@ struct NyrokApp: App {
         .onChange(of: phase) { phase in
             guard phase == .active else { return }
             Task {
-                if interval > 0 { await store.refreshAll(olderThan: TimeInterval(interval) * 3600) }
-                await pinger.measure(store.servers)
+                if let server = store.selected { pinger.measure([server], again: true) }
+                await store.refreshOld(every: interval)
             }
         }
     }

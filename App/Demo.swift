@@ -3,6 +3,7 @@ import Foundation
 
 enum Demo {
     private static let environment = ProcessInfo.processInfo.environment
+    static let isFresh = environment["NYROK_FRESH"] != nil
     static let isOn = environment["NYROK_DEMO"] != nil
     static let isConnected = environment["NYROK_DEMO"] == "on"
     static let screen = environment["NYROK_SCREEN"] ?? ""
@@ -19,6 +20,8 @@ enum Demo {
         main.total = 107_374_182_400
         main.expires = Date(timeIntervalSince1970: 1_805_000_000)
         main.updated = Date()
+        main.support = URL(string: "https://example.com/help")
+        main.announce = "Добавили сервер в Токио"
         var own = Subscription(title: Store.ownTitle)
         own.servers = [Loader.located(Server(id: "own", name: "Домашний", raw: "vless://demo@example.com:443", kind: "vless", host: "example.com", port: 443, usesUDP: false))]
         return [main, own]

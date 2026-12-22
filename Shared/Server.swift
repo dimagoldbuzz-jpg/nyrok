@@ -38,7 +38,7 @@ struct Server: Codable, Identifiable, Equatable {
 
 enum Import {
     static func servers(from text: String) -> [Server] {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
         if clean.hasPrefix("{") || clean.hasPrefix("[") { return JSONServer.parse(clean) }
         if let decoded = Base64.text(clean), decoded.contains("://") { return servers(from: decoded) }
         if let decoded = Base64.text(clean), decoded.hasPrefix("{") || decoded.hasPrefix("[") { return JSONServer.parse(decoded) }
@@ -103,7 +103,7 @@ enum JSONServer {
         let mainTag = main["tag"] as? String
         main["tag"] = Config.proxyTag
         if let stream = main["streamSettings"] as? JSON { main["streamSettings"] = named(stream, host: end.host) }
-        let reserved: Set<String> = [Config.proxyTag, "direct", "dns-out"]
+        let reserved: Set<String> = [Config.proxyTag, "direct", "block", "dns-out"]
         let rest = (config["outbounds"] as? [JSON] ?? []).filter {
             guard let tag = $0["tag"] as? String, let kind = $0["protocol"] as? String else { return false }
             return tag != mainTag && !reserved.contains(tag) && kind != "dns"

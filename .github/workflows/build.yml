@@ -83,9 +83,24 @@ jobs:
         if: steps.race.outputs.go == 'true'
         run: |
           set -o pipefail
-          xcodebuild -project Nyrok.xcodeproj -scheme Nyrok -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build | grep -E "error:|\*\* BUILD" || exit 1
+          xcodebuild -project Nyrok.xcodeproj -scheme Nyrok -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build-for-testing | grep -E "error:|\*\* TEST BUILD|\*\* BUILD" || exit 1
           ./Tools/shots.sh build/Build/Products/Debug-iphonesimulator/Nyrok.app shots
-      - if: steps.race.outputs.go == 'true'
+      - name: Нажать все кнопки
+        if: steps.race.outputs.go == 'true'
+        env:
+          TEST_RUNNER_TRIALS: ${{ secrets.TRIALS }}
+        run: |
+          for i in $(seq 1 120); do test -f /tmp/tests.code && break; sleep 5; done
+          export TEST_RUNNER_SHOTS=$PWD/shots
+          (cd Core && NYROK_SERVER=1 nohup /tmp/engine.test -test.run '^TestServer$' > /dev/null 2>&1 &)
+          nohup python3 Tools/stand.py > /tmp/stand.log 2>&1 &
+          sleep 2
+          curl -sf http://127.0.0.1:8099/sub > /dev/null
+          code=0
+          xcodebuild test-without-building -project Nyrok.xcodeproj -scheme Nyrok -configuration Debug -destination "id=$(cat /tmp/device)" -derivedDataPath build -parallel-testing-enabled NO > /tmp/press.log 2>&1 || code=1
+          grep -E "error:|^TRIAL|Test Case .*(passed|failed)|\*\* TEST" /tmp/press.log | grep -v "://" | tee shots/press.txt
+          exit $code
+      - if: always() && steps.race.outputs.go == 'true'
         uses: actions/upload-artifact@v4
         with:
           overwrite: true

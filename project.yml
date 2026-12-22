@@ -31,8 +31,11 @@ targets:
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: IconLight IconDark
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: true
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+        OTHER_LDFLAGS: "$(inherited) -lresolv"
     dependencies:
       - target: Tunnel
+      - framework: Frameworks/Engine.xcframework
+        embed: false
   Tunnel:
     type: app-extension
     platform: iOS
@@ -53,6 +56,18 @@ targets:
       - framework: Frameworks/Engine.xcframework
         embed: false
       - sdk: NetworkExtension.framework
+  Press:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Press
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.nyrok.client.press
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: Nyrok
+    dependencies:
+      - target: Nyrok
 schemes:
   Nyrok:
     build:
@@ -61,3 +76,7 @@ schemes:
         Tunnel: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - Press

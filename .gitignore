@@ -5,3 +5,5 @@ Frameworks/
 *.ipa
 *.p12
 *.mobileprovision
+node_modules
+package-lock.json

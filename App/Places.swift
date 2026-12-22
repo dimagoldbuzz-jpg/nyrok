@@ -25,7 +25,7 @@ final class Places {
     let countries: [Country]
     let cities: [City]
     private let byCode: [String: Country]
-    private let countryWords: [(word: String, code: String)]
+    private let countryWords: [String: String]
     private let cityWords: [String: [City]]
     private static let ambiguous: Set<String> = ["WS", "TV", "IP", "TO", "SO", "NO", "ME", "AS"]
     private static let aliases = [
@@ -43,8 +43,8 @@ final class Places {
         countries = load("countries")
         cities = load("cities")
         byCode = Dictionary(countries.map { ($0.c, $0) }, uniquingKeysWith: { first, _ in first })
-        countryWords = (countries.flatMap { [($0.n.lowercased(), $0.c), ($0.e.lowercased(), $0.c)] } + Places.aliases.map { ($0.key, $0.value) })
-            .sorted { $0.0.count > $1.0.count }
+        let names = countries.flatMap { [(Places.plain($0.n), $0.c), (Places.plain($0.e), $0.c)] } + Places.aliases.map { (Places.plain($0.key), $0.value) }
+        countryWords = Dictionary(names, uniquingKeysWith: { first, _ in first })
         var words: [String: [City]] = [:]
         for city in cities where city.r <= 7 {
             let short = city.n.components(separatedBy: "-на-")[0]
@@ -62,12 +62,12 @@ final class Places {
 
     func locate(_ name: String) -> (country: String?, city: String?) {
         var code = Places.flag(in: name)
-        let text = " " + Places.plain(name) + " "
-        if code == nil { code = countryWords.first { text.contains(" \(Places.plain($0.word)) ") }?.code }
-        let words = text.split(separator: " ").map(String.init)
+        let words = Places.plain(name).split(separator: " ").map(String.init)
         let pairs = zip(words, words.dropFirst()).map { "\($0) \($1)" }
         let triples = zip(pairs, words.dropFirst(2)).map { "\($0) \($1)" }
-        let found = (triples + pairs + words).lazy.compactMap { word in
+        let phrases = triples + pairs + words
+        if code == nil { code = phrases.lazy.compactMap { self.countryWords[$0] }.first }
+        let found = phrases.lazy.compactMap { word in
             self.cityWords[word]?.first { code == nil ? $0.r <= 4 : $0.c == code }
         }.first
         if let found { return (found.c, found.n) }
@@ -80,7 +80,7 @@ final class Places {
     }
 
     static func plain(_ text: String) -> String {
-        text.lowercased().map { $0.isLetter ? String($0) : " " }.joined().split(separator: " ").joined(separator: " ")
+        text.lowercased().split { !$0.isLetter }.joined(separator: " ")
     }
 
     static func flag(in text: String) -> String? {

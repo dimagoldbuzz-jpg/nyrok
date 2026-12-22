@@ -33,7 +33,7 @@ final class PacketTunnel: NEPacketTunnelProvider {
             self.config = config
             journal.open()
             _ = try queue.sync { try Config.mapAddresses(config, resolve) }
-            try await setTunnelNetworkSettings(network(dns: settings["dns"] as? String ?? "1.1.1.1"))
+            try await setTunnelNetworkSettings(network(dns: settings["dns"] as? String ?? "1.1.1.1", mtu: settings["mtu"] as? Int ?? Config.mtu))
             try queue.sync { try startEngine() }
             watchNetwork()
         } catch {
@@ -55,7 +55,7 @@ final class PacketTunnel: NEPacketTunnelProvider {
         messageData == Data("journal".utf8) ? journal.read() : Data(EngineVersion().utf8)
     }
 
-    private func network(dns: String) -> NEPacketTunnelNetworkSettings {
+    private func network(dns: String, mtu: Int) -> NEPacketTunnelNetworkSettings {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         let v4 = NEIPv4Settings(addresses: ["172.19.0.1"], subnetMasks: ["255.255.255.252"])
         v4.includedRoutes = [.default()]
@@ -66,7 +66,7 @@ final class PacketTunnel: NEPacketTunnelProvider {
         let resolver = NEDNSSettings(servers: [dns])
         resolver.matchDomains = [""]
         settings.dnsSettings = resolver
-        settings.mtu = NSNumber(value: Config.mtu)
+        settings.mtu = NSNumber(value: mtu)
         return settings
     }
 

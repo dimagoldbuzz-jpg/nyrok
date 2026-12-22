@@ -158,7 +158,8 @@ struct ServerLink {
 
     private func transport(security fallback: String = "none") throws -> JSON {
         var stream: JSON = [:]
-        let security = value("security") ?? fallback
+        let asked = value("security")?.lowercased() ?? fallback
+        let security = asked == "false" ? "none" : asked
         switch security {
         case "none":
             stream["security"] = "none"
@@ -174,7 +175,7 @@ struct ServerLink {
         default:
             throw LinkError.unsupported(security)
         }
-        let network = value("type") ?? "tcp"
+        let network = value("type")?.lowercased() ?? "tcp"
         let path = value("path") ?? "/"
         var web: JSON = ["path": path]
         if let host = value("host") { web["host"] = host }

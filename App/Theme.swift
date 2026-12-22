@@ -94,13 +94,41 @@ struct PingLabel: View {
     var body: some View {
         Group {
             switch ping {
-            case .none, .unknown: Text("нет данных").foregroundStyle(Color.soft)
+            case .none, .unknown: EmptyView()
             case .measuring: ProgressView().controlSize(.small)
             case .lost: Text("нет ответа").foregroundStyle(Color.bad)
-            case .value(let ms): Text("\(ms) мс").foregroundStyle(ms < 120 ? Color.good : ms < 250 ? Color.middling : Color.bad)
+            case .value(let time): Text("\(time) мс").foregroundStyle(PingLabel.color(time)).contentTransition(.numericText())
             }
         }
         .font(.subheadline.monospacedDigit())
+        .fixedSize()
+        .animation(Motion.fade, value: ping)
+    }
+
+    private static func color(_ time: Int) -> Color {
+        let isWhole = PingKind.current == .proxy
+        return time < (isWhole ? 300 : 120) ? .good : time < (isWhole ? 700 : 250) ? .middling : .bad
+    }
+}
+
+enum Motion {
+    static let spring = Animation.interpolatingSpring(mass: 3, stiffness: 1000, damping: 500)
+    static let bounce = Animation.interpolatingSpring(mass: 5, stiffness: 900, damping: 104)
+    static let fade = Animation.easeInOut(duration: 0.2)
+}
+
+enum Haptic {
+    @MainActor static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    @MainActor static func pick() { UISelectionFeedbackGenerator().selectionChanged() }
+    @MainActor static func done() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    @MainActor static func fail() { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+}
+
+struct Press: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(configuration.isPressed ? .easeOut(duration: 0.12) : Motion.bounce, value: configuration.isPressed)
     }
 }
 
@@ -113,6 +141,16 @@ extension View {
                 .overlay { shape.stroke(.white.opacity(0.18), lineWidth: 0.5) }
         }
     }
+
+    @ViewBuilder func card() -> some View {
+        if #available(iOS 26.0, *) {
+            self
+        } else if #available(iOS 16.4, *) {
+            presentationCornerRadius(38)
+        } else {
+            self
+        }
+    }
 }
 
 struct CloseButton: View {
@@ -123,33 +161,93 @@ struct CloseButton: View {
     }
 }
 
-struct LabeledValue: View {
-    let label: String
+struct InfoRow: View {
+    let title: String
     let value: String
-    var color = Color.accent
+    var color = Color.soft
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.system(size: 14)).foregroundStyle(Color.ink)
-            Text(value).font(.system(size: 17)).foregroundStyle(color).lineLimit(2)
+        HStack(spacing: 12) {
+            Text(title).foregroundStyle(Color.ink)
+            Spacer(minLength: 8)
+            Text(value).foregroundStyle(color).multilineTextAlignment(.trailing)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.system(size: 17))
         .accessibilityElement(children: .combine)
-        .contextMenu { Button("Скопировать", systemImage: "doc.on.doc") { UIPasteboard.general.string = value } }
+    }
+}
+
+struct LinkRow: View {
+    let title: String
+    let url: URL
+
+    var body: some View {
+        Link(destination: url) {
+            HStack {
+                Text(title).foregroundStyle(Color.ink)
+                Spacer()
+                Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.soft)
+            }
+        }
+    }
+}
+
+struct TrafficRow: View {
+    let used: Int64
+    let limit: Int64
+    let part: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(Subscription.size(used)).font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.ink)
+                Text("из \(Subscription.size(limit))").font(.system(size: 15)).foregroundStyle(Color.soft)
+                Spacer(minLength: 8)
+                Text(part < 1 ? "осталось \(Subscription.size(limit - used))" : "закончились").font(.system(size: 15)).foregroundStyle(part < 0.9 ? Color.soft : .bad)
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            TrafficBar(part: part)
+        }
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct TrafficBar: View {
     let part: Double
+    @State private var shown = 0.0
 
     var body: some View {
+        let color = part < 0.9 ? Color.accent : Color.bad
         GeometryReader { space in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.line)
-                Capsule().fill(part < 0.9 ? Color.accent : Color.bad).frame(width: max(4, space.size.width * min(1, part)))
+                Capsule().fill(color.opacity(0.2))
+                Capsule().fill(color).frame(width: max(6, space.size.width * min(1, shown)))
             }
         }
-        .frame(height: 4)
+        .frame(height: 6)
+        .onAppear { withAnimation(Motion.spring.delay(0.15)) { shown = part } }
+        .onChange(of: part) { part in withAnimation(Motion.spring) { shown = part } }
         .accessibilityHidden(true)
+    }
+}
+
+struct PlanRows: View {
+    let item: Subscription
+
+    var body: some View {
+        if let limit = item.limit, let part = item.part {
+            TrafficRow(used: item.used ?? 0, limit: limit, part: part)
+        } else if let used = item.used {
+            InfoRow(title: "Трафик", value: "\(Subscription.size(used)), без лимита")
+        }
+        if let day = item.day {
+            InfoRow(title: item.isExpired ? "Закончилась" : "Действует до", value: day, color: item.isExpired ? .bad : .soft)
+            if let days = item.daysLeft, (0..<8).contains(days), !item.isExpired {
+                InfoRow(title: "Осталось", value: days == 0 ? "меньше дня" : Subscription.days(days), color: .bad)
+            }
+        }
     }
 }

@@ -12,20 +12,22 @@ struct HomeView: View {
     @EnvironmentObject private var pinger: Pinger
     @State private var sheet: Sheet?
     @State private var shown: Server?
+    @AppStorage(Key.start) private var start = Start.none
+    @State private var isLaunched = false
 
     var body: some View {
         ZStack {
             Color.back.ignoresSafeArea()
-            Globe(place: shown.flatMap(place), isOnline: vpn.state == .on, centerY: 0.42).ignoresSafeArea()
+            Globe(place: shown.flatMap(place), pulse: pulse, centerY: 0.42).ignoresSafeArea()
             VStack(spacing: 0) {
                 ZStack {
-                    status.padding(.horizontal, 16).frame(minHeight: 44).glass(Capsule())
+                    status.padding(.horizontal, 16).frame(minHeight: 44).glass(Capsule()).animation(Motion.spring, value: vpn.state)
                     HStack {
                         Spacer()
-                        Button { sheet = .settings } label: {
+                        Button { Haptic.tap(); sheet = .settings } label: {
                             Image(systemName: "gearshape").font(.system(size: 19)).frame(width: 44, height: 44).glass(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(Press())
                         .accessibilityLabel("Настройки")
                     }
                 }
@@ -35,12 +37,21 @@ struct HomeView: View {
             }
         }
         .foregroundStyle(Color.ink)
-        .fullScreenCover(item: $sheet) { sheet in
-            switch sheet {
-            case .servers: ServersView(choose: choose)
-            case .settings: SettingsView()
+        .sheet(item: $sheet) { sheet in
+            Group {
+                switch sheet {
+                case .servers: ServersView(choose: choose)
+                case .settings: SettingsView()
+                }
             }
+            .presentationDragIndicator(.hidden)
+            .card()
         }
+        .onOpenURL { url in
+            store.inbox = url.absoluteString
+            sheet = .servers
+        }
+        .task { await launch() }
         .onAppear {
             shown = store.selected
             #if DEBUG
@@ -49,18 +60,27 @@ struct HomeView: View {
         }
         .onChange(of: sheet) { value in
             guard value == nil else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { shown = store.selected }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { shown = store.selected }
         }
     }
 
     private var panel: some View {
         VStack(spacing: 12) {
             if let problem = vpn.problem {
-                Text(problem).font(.subheadline).foregroundStyle(Color.bad).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                    .glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                HStack(alignment: .top, spacing: 8) {
+                    Text(problem).font(.subheadline).foregroundStyle(Color.bad).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("problem")
+                    Button { vpn.problem = nil } label: {
+                        Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Color.soft).frame(width: 28, height: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Скрыть ошибку")
+                }
+                .padding(16)
+                .glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            Button { sheet = .servers } label: {
+            Button { Haptic.tap(); sheet = .servers } label: {
                 HStack(spacing: 12) {
                     if let server = store.selected {
                         Flag(code: server.country)
@@ -81,20 +101,46 @@ struct HomeView: View {
                 .contentShape(Rectangle())
                 .glass(RoundedRectangle(cornerRadius: 26, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(Press())
+            .accessibilityIdentifier("servers")
             if store.selected != nil {
-                Button { Task { await vpn.toggle(store.selected) } } label: {
+                Button { Haptic.tap(); Task { await vpn.toggle(store.selected, store.options) } } label: {
                     Text(action).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 52)
                         .foregroundStyle(vpn.state == .off ? Color.white : Color.ink)
                         .contentShape(Capsule())
                         .glass(Capsule(), tint: vpn.state == .off ? .accent : nil)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(Press())
                 .disabled(vpn.state == .stopping)
+                .accessibilityIdentifier("connect")
             }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
+        .animation(Motion.spring, value: vpn.problem)
+        .animation(Motion.spring, value: vpn.state)
+        .animation(Motion.spring, value: store.selected)
+    }
+
+    private var pulse: GlobePulse {
+        switch vpn.state {
+        case .off: return .still
+        case .on: return .live
+        case .connecting, .stopping: return .busy
+        }
+    }
+
+    private func launch() async {
+        guard !isLaunched else { return }
+        isLaunched = true
+        guard start != .none, !store.servers.isEmpty, await vpn.isIdle() else { return }
+        switch start {
+        case .fastest: if let server = await pinger.fastest(of: store.servers) { store.selectedID = server.id }
+        case .random: store.selectedID = store.servers.randomElement()?.id
+        default: break
+        }
+        shown = store.selected
+        await vpn.connect(store.selected, store.options)
     }
 
     @ViewBuilder private var status: some View {
@@ -124,7 +170,7 @@ struct HomeView: View {
         let changed = server.id != store.selected?.id
         store.selectedID = server.id
         sheet = nil
-        if changed { Task { await vpn.move(to: server) } }
+        if changed { Task { await vpn.move(to: server, store.options) } }
     }
 
     private func place(_ server: Server) -> GlobePlace? {

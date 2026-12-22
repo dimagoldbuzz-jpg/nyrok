@@ -222,6 +222,33 @@ func TestTunnel(t *testing.T) {
 	}
 }
 
+func TestProbe(t *testing.T) {
+	startServer(t)
+	var group sync.WaitGroup
+	for _, name := range []string{"live-vless", "live-shadowsocks", "live-trojan", "live-vmess"} {
+		config := load(t, filepath.Join(os.Getenv("NYROK_CONFIGS"), name+"-probe.json"))
+		for range 4 {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				spent, err := Probe(config, "http://1.2.3.4/", 5000)
+				if err != nil || spent < 1 {
+					t.Errorf("%s: %d %v", name, spent, err)
+				}
+			}()
+		}
+	}
+	group.Wait()
+	closed := strings.Replace(load(t, filepath.Join(os.Getenv("NYROK_CONFIGS"), "live-vless-probe.json")), "21001", "21999", 1)
+	begin := time.Now()
+	if spent, err := Probe(closed, "http://1.2.3.4/", 3000); err == nil {
+		t.Errorf("dead server answered in %d", spent)
+	}
+	if time.Since(begin) > 5*time.Second {
+		t.Errorf("dead server took %v", time.Since(begin))
+	}
+}
+
 func TestDNSThroughTunnel(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")

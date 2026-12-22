@@ -40,10 +40,15 @@ for (name, link) in links {
     expect(found.count == 1, "\(name) parses")
     guard let server = found.first else { continue }
     for mode in Mode.allCases {
-        let text = try Config.build(server: server, mode: mode, resolver: .cloudflare)
+        let text = try Config.build(server: server, options: Options(mode: mode))
         let suffix = mode == .all ? "" : "-\(mode.rawValue)"
         try text.write(to: output.appendingPathComponent(name + suffix + ".json"), atomically: true, encoding: .utf8)
     }
+    let rules = Rules(direct: "example.org, *.test.com https://a.b.com/x 10.1.0.0/16 geosite:unknown", proxy: "geosite:category-ru full:one.com", block: "ads.com 8.8.4.4 geoip:ads 1.1.1.1/99")
+    let tuned = try Config.build(server: server, options: Options(mode: .russiaDirect, rules: rules, fragment: Fragment(), mux: true, mtu: 1400))
+    try tuned.write(to: output.appendingPathComponent(name + "-tuned.json"), atomically: true, encoding: .utf8)
+    expect(!tuned.contains("unknown") && !tuned.contains("geoip:ads") && !tuned.contains("1.1.1.1/99"), "\(name) drops bad rules")
+    try Config.probe(server: server, interface: name.hasPrefix("live") ? nil : "en0").write(to: output.appendingPathComponent(name + "-probe.json"), atomically: true, encoding: .utf8)
     let json = try server.json()
     let again = Import.servers(from: json)
     expect(again.count == 1 && again[0].host == server.host && again[0].port == server.port, "\(name) survives JSON export")
@@ -56,7 +61,12 @@ expect(Import.servers(from: "vless://broken\nhello\nkcp://a@b:1").isEmpty, "junk
 expect(Import.servers(from: "<html>404</html>").isEmpty, "html is ignored")
 expect(Import.servers(from: "vless://\(id)@a.example.com:80?type=tcp&security=none#Open").isEmpty, "open vless is refused")
 expect(Address.isPrivate("172.31.0.1") && !Address.isPrivate("172.32.0.1") && !Address.isPrivate("8.8.8.8"), "private addresses")
-let swapped = try Config.mapAddresses(try Config.build(server: Import.servers(from: links["reality"]!)[0], mode: .all, resolver: .google)) { $0 == "de.example.com" ? "9.9.9.9" : $0 }
+let profile = Data(#"{"Name":"T","GlobalProxy":"false","DirectSites":["geosite:ru","a.com"],"DirectIp":["10.0.0.0/8"],"BlockSites":["b.com"]}"#.utf8).base64EncodedString()
+let imported = Rules(link: "happ://routing/onadd/\(profile)")
+expect(imported?.isGlobal == false && imported?.direct.count == 3 && imported?.block == ["b.com"], "routing profile")
+expect(Rules(link: "happ://routing/off") == nil, "routing off")
+expect(Fragment(packets: "x", length: "5-1", delay: "0").length == "100-200" && Fragment(length: "3-9").length == "3-9", "fragment ranges")
+let swapped = try Config.mapAddresses(try Config.build(server: Import.servers(from: links["reality"]!)[0], options: Options(resolver: .google))) { $0 == "de.example.com" ? "9.9.9.9" : $0 }
 expect(swapped.contains("\"address\":\"9.9.9.9\"") && !swapped.contains("de.example.com"), "address is replaced")
 print(failures == 0 ? "ok \(links.count) links" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

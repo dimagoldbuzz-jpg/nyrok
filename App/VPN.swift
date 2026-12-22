@@ -42,9 +42,15 @@ final class VPN: ObservableObject {
         if manager == nil { manager = try await NETunnelProviderManager.loadAllFromPreferences().first }
     }
 
-    func toggle(_ server: Server?) async {
+    func isIdle() async -> Bool {
+        try? await prepare()
+        let status = manager?.connection.status ?? .disconnected
+        return state == .off && (status == .disconnected || status == .invalid)
+    }
+
+    func toggle(_ server: Server?, _ options: Options) async {
         switch state {
-        case .off: await connect(server)
+        case .off: await connect(server, options)
         case .stopping: break
         case .connecting, .on: await disconnect()
         }
@@ -59,22 +65,23 @@ final class VPN: ObservableObject {
         manager?.connection.stopVPNTunnel()
     }
 
-    func connect(_ server: Server?) async {
+    func connect(_ server: Server?, _ options: Options) async {
         guard let server else { return }
         problem = nil
         state = .connecting
         do {
             let defaults = UserDefaults.standard
-            let mode = defaults.string(forKey: Key.mode).flatMap(Mode.init) ?? .all
-            let resolver = defaults.string(forKey: Key.resolver).flatMap(Resolver.init) ?? .cloudflare
-            let config = try Config.build(server: server, mode: mode, resolver: resolver)
+            let config = try Config.build(server: server, options: options)
             guard let extensionID = VPN.extensionID else { throw Failure.noModule }
             try await prepare()
             let manager = self.manager ?? NETunnelProviderManager()
             let settings = NETunnelProviderProtocol()
             settings.providerBundleIdentifier = extensionID
             settings.serverAddress = server.host
-            settings.providerConfiguration = ["config": config, "dns": resolver.address]
+            settings.providerConfiguration = ["config": config, "dns": options.resolver.address, "mtu": options.mtu]
+            settings.includeAllNetworks = defaults.bool(forKey: Key.everything)
+            settings.excludeLocalNetworks = defaults.object(forKey: Key.hidesLocal) as? Bool ?? true
+            if #available(iOS 16.4, *) { settings.excludeAPNs = defaults.object(forKey: Key.hidesPush) as? Bool ?? true }
             manager.protocolConfiguration = settings
             manager.localizedDescription = "Nyrok"
             manager.isEnabled = true
@@ -93,14 +100,14 @@ final class VPN: ObservableObject {
         }
     }
 
-    func move(to server: Server) async {
+    func move(to server: Server, _ options: Options) async {
         guard state == .on || state == .connecting, let connection = manager?.connection else { return }
         isSwitching = true
         state = .connecting
         await disconnect()
         for _ in 0..<50 where connection.status != .disconnected { try? await Task.sleep(nanoseconds: 100_000_000) }
         isSwitching = false
-        await connect(server)
+        await connect(server, options)
     }
 
     func journal() async -> String? {

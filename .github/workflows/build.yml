@@ -13,35 +13,6 @@ env:
   XRAY: 676eaf66f8f05d4d558ee7a74b4736623d3feeb9
   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 jobs:
-  engine:
-    runs-on: macos-26
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - id: ready
-        uses: actions/cache@v4
-        with:
-          path: Frameworks
-          key: engine-${{ env.XRAY }}-${{ hashFiles('Core/engine.go', 'Core/go.mod', 'Core/go.sum', '.github/workflows/build.yml') }}
-      - if: steps.ready.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.27"
-          cache-dependency-path: Core/go.mod
-      - if: steps.ready.outputs.cache-hit != 'true'
-        working-directory: Core
-        run: |
-          go get github.com/xtls/xray-core@$XRAY
-          go mod tidy
-          go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
-          go get golang.org/x/mobile/bind@latest
-          gomobile bind -target ios,iossimulator -iosversion 16.0 -trimpath -ldflags "-s -w" -o ../Frameworks/Engine.xcframework .
-          du -sh ../Frameworks/Engine.xcframework
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engine
-          path: Frameworks
-          retention-days: 3
   check:
     runs-on: macos-26
     timeout-minutes: 30
@@ -71,15 +42,31 @@ jobs:
             Core/go.sum
           retention-days: 3
   app:
-    needs: engine
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/cache@v4
         with:
-          name: engine
           path: Frameworks
+          key: engine-${{ env.XRAY }}-${{ hashFiles('Core/engine.go', 'Core/go.mod', 'Core/go.sum') }}
+          restore-keys: engine-${{ env.XRAY }}-
+      - id: engine
+        run: test -d Frameworks/Engine.xcframework && echo "ready=true" >> "$GITHUB_OUTPUT" || echo "ready=false" >> "$GITHUB_OUTPUT"
+      - if: steps.engine.outputs.ready == 'false'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: Core/go.mod
+      - name: Ядро
+        if: steps.engine.outputs.ready == 'false'
+        working-directory: Core
+        run: |
+          go get github.com/xtls/xray-core@$XRAY
+          go mod tidy
+          go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
+          go get golang.org/x/mobile/bind@latest
+          gomobile bind -target ios,iossimulator -iosversion 16.0 -trimpath -ldflags "-s -w" -o ../Frameworks/Engine.xcframework .
       - run: brew install --quiet xcodegen && xcodegen generate
       - name: IPA
         run: |

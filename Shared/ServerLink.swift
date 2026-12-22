@@ -1,6 +1,6 @@
 import Foundation
 
-struct Link {
+struct ServerLink {
     let raw: String
     let scheme: String
     var name: String

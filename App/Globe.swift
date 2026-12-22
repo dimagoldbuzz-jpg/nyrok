@@ -188,7 +188,7 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     private var radius: CGFloat { min(bounds.width, bounds.height * 0.62) * 0.57 * zoom }
-    private var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.height * centerY) }
+    private var middle: CGPoint { CGPoint(x: bounds.midX, y: bounds.height * centerY) }
 
     func show(_ target: GlobePlace?, animated: Bool) {
         guard target != place else { return }
@@ -303,7 +303,7 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         let dark = traitCollection.userInterfaceStyle == .dark
         var u = GlobeUniforms()
         u.rotation = GlobeMath.rotation(lat, lon)
-        u.center = SIMD2(Float(center.x * scale), Float(center.y * scale))
+        u.center = SIMD2(Float(middle.x * scale), Float(middle.y * scale))
         u.viewport = SIMD2(Float(drawableSize.width), Float(drawableSize.height))
         u.radius = Float(radius * scale)
         u.scale = Float(scale)
@@ -326,7 +326,7 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         encoder.endEncoding()
         buffer.present(drawable)
         buffer.commit()
-        labels.update(rotation: u.rotation, center: center, radius: radius, zoom: zoom, isMoving: flight != nil)
+        labels.update(rotation: u.rotation, center: middle, radius: radius, zoom: zoom, isMoving: flight != nil)
     }
 
     private func drawRange(_ encoder: MTLRenderCommandEncoder, _ start: Int, _ count: Int) {

@@ -9,12 +9,13 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,9 +90,23 @@ func run(t *testing.T, name string, args ...string) {
 	}
 }
 
-func startServer(t *testing.T, target string) *core.Instance {
-	raw := strings.ReplaceAll(load(t, "testdata/server.json"), "TARGET", target)
-	parsed, err := serial.LoadJSONConfig(strings.NewReader(raw))
+const webAddress = "127.0.0.1:21000"
+
+func TestServer(t *testing.T) {
+	if os.Getenv("NYROK_SERVER") == "" {
+		t.Skip("helper process")
+	}
+	go http.ListenAndServe(webAddress, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/big" {
+			chunk := make([]byte, 1<<16)
+			for range 1600 {
+				w.Write(chunk)
+			}
+			return
+		}
+		fmt.Fprint(w, reply)
+	}))
+	parsed, err := serial.LoadJSONConfig(strings.NewReader(load(t, "testdata/server.json")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,66 +117,108 @@ func startServer(t *testing.T, target string) *core.Instance {
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	return server
+	select {}
+}
+
+func startServer(t *testing.T) {
+	server := exec.Command(os.Args[0], "-test.run", "^TestServer$")
+	server.Env = append(os.Environ(), "NYROK_SERVER=1")
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		server.Process.Kill()
+		server.Wait()
+	})
+	for _, port := range []string{"21000", "21001", "21002", "21003", "21004"} {
+		for attempt := 0; ; attempt++ {
+			connection, err := net.Dial("tcp", "127.0.0.1:"+port)
+			if err == nil {
+				connection.Close()
+				break
+			}
+			if attempt == 100 {
+				t.Fatal(err)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+}
+
+var footprintLine = regexp.MustCompile(`(phys_footprint(?:_peak)?): ([0-9.]+) (KB|MB|GB)`)
+
+func footprint(t *testing.T) (now, peak float64) {
+	out, err := exec.Command("/usr/bin/footprint", "-p", strconv.Itoa(os.Getpid())).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	for _, match := range footprintLine.FindAllStringSubmatch(string(out), -1) {
+		value, _ := strconv.ParseFloat(match[2], 64)
+		value *= map[string]float64{"KB": 1.0 / 1024, "MB": 1, "GB": 1024}[match[3]]
+		if match[1] == "phys_footprint" {
+			now = value
+		} else {
+			peak = value
+		}
+	}
+	if now == 0 {
+		t.Fatalf("no footprint in %s", out)
+	}
+	return now, peak
+}
+
+func fetch(client *http.Client, path string) (int, string, error) {
+	request, _ := http.NewRequest("GET", "http://1.2.3.4"+path, nil)
+	request.Host = "example.com"
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, "", err
+	}
+	defer response.Body.Close()
+	head := make([]byte, len(reply))
+	n, _ := io.ReadFull(response.Body, head)
+	rest, err := io.Copy(io.Discard, response.Body)
+	return n + int(rest), string(head[:n]), err
 }
 
 func TestTunnel(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
 	}
-	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/big" {
-			chunk := make([]byte, 1<<16)
-			for range 1600 {
-				w.Write(chunk)
-			}
-			return
-		}
-		fmt.Fprint(w, reply)
-	}))
-	defer web.Close()
-	server := startServer(t, strings.TrimPrefix(web.URL, "http://"))
-	defer server.Close()
-
+	startServer(t)
 	fd, name := openTun(t)
 	defer unix.Close(fd)
 	run(t, "ifconfig", name, "172.19.0.1", "172.19.0.2", "mtu", "1500", "up")
 	run(t, "route", "-n", "add", "-net", "1.2.3.0/24", "-interface", name)
-
-	for _, link := range []string{"live-vless", "live-shadowsocks", "live-trojan", "live-vmess"} {
-		t.Run(link, func(t *testing.T) {
-			config := load(t, filepath.Join(os.Getenv("NYROK_CONFIGS"), link+".json"))
-			if err := Start(config, fd, assets(t)); err != nil {
-				t.Fatal(err)
+	link := os.Getenv("NYROK_LINK")
+	config := load(t, filepath.Join(os.Getenv("NYROK_CONFIGS"), link+".json"))
+	before, _ := footprint(t)
+	if err := Start(config, fd, assets(t)); err != nil {
+		t.Fatal(err)
+	}
+	defer Stop()
+	started, _ := footprint(t)
+	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	if _, body, err := fetch(client, "/"); err != nil || body != reply {
+		t.Fatalf("got %q %v", body, err)
+	}
+	begin := time.Now()
+	var group sync.WaitGroup
+	for range 8 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			if size, _, err := fetch(client, "/big"); err != nil || size != 1600<<16 {
+				t.Errorf("got %d bytes, %v", size, err)
 			}
-			defer Stop()
-			client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
-			get := func(path string) []byte {
-				request, _ := http.NewRequest("GET", "http://1.2.3.4"+path, nil)
-				request.Host = "example.com"
-				response, err := client.Do(request)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer response.Body.Close()
-				body, err := io.ReadAll(response.Body)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return body
-			}
-			if body := string(get("/")); body != reply {
-				t.Fatalf("got %q", body)
-			}
-			begin := time.Now()
-			size := len(get("/big"))
-			if size != 1600<<16 {
-				t.Fatalf("got %d bytes", size)
-			}
-			var m runtime.MemStats
-			runtime.ReadMemStats(&m)
-			t.Logf("%d MB in %v, go memory %d MB", size>>20, time.Since(begin).Round(time.Millisecond), (m.Sys-m.HeapReleased)>>20)
-		})
+		}()
+	}
+	group.Wait()
+	spent := time.Since(begin)
+	after, peak := footprint(t)
+	t.Logf("RESULT %s: 800 MB in %v, memory before %.0f, started %.0f, after %.0f, peak %.0f MB", link, spent.Round(time.Millisecond), before, started, after, peak)
+	if peak > 50 {
+		t.Errorf("peak memory %.0f MB is over the iPhone limit", peak)
 	}
 }
 

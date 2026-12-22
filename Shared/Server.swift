@@ -28,7 +28,7 @@ struct Server: Codable, Identifiable, Equatable {
     var isJSON: Bool { raw.hasPrefix("{") }
 
     func outbounds() throws -> [JSON] {
-        isJSON ? try JSONServer.outbounds(raw) : [try Link(raw).outbound()]
+        isJSON ? try JSONServer.outbounds(raw) : [try ServerLink(raw).outbound()]
     }
 
     func json() throws -> String {
@@ -43,7 +43,7 @@ enum Import {
         if let decoded = Base64.text(clean), decoded.contains("://") { return servers(from: decoded) }
         if let decoded = Base64.text(clean), decoded.hasPrefix("{") || decoded.hasPrefix("[") { return JSONServer.parse(decoded) }
         return clean.components(separatedBy: .newlines).compactMap { line in
-            try? Link(line.trimmingCharacters(in: .whitespaces)).server()
+            try? ServerLink(line.trimmingCharacters(in: .whitespaces)).server()
         }
     }
 }

@@ -32,7 +32,15 @@ jobs:
           go get github.com/xtls/xray-core@$XRAY
           go mod tidy
           go test -c -o /tmp/engine.test .
-          sudo NYROK_CONFIGS=/tmp/configs /tmp/engine.test -test.v -test.timeout 5m
+          export NYROK_CONFIGS=/tmp/configs
+          failed=0
+          /tmp/engine.test -test.run TestConfigsBuild || failed=1
+          sudo -E /tmp/engine.test -test.v -test.run TestDNSThroughTunnel -test.timeout 1m || failed=1
+          for link in live-vless live-shadowsocks live-trojan live-vmess live-vless-russiaDirect; do
+            NYROK_LINK=$link sudo -E /tmp/engine.test -test.v -test.run TestTunnel -test.timeout 1m > /tmp/log 2>&1 || failed=1
+            grep -E "RESULT|FAIL|engine_test|panic" /tmp/log || true
+          done
+          exit $failed
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -3,6 +3,7 @@ const path = require('path');
 const [, , countriesFile, placesFile, outDir] = process.argv;
 const RAD = Math.PI / 180;
 const FIX = { 'N. Cyprus': 'CY', 'Somaliland': 'SO', 'Siachen Glacier': 'IN' };
+const SHORT = {"CN":"Китай","AE":"ОАЭ","KR":"Южная Корея","KP":"КНДР","CD":"ДР Конго","CF":"ЦАР","DO":"Доминикана","XK":"Косово","PG":"Папуа Новая Гвинея"};
 const FAR_STEP = 1.3;
 const NEAR_STEP = 0.55;
 
@@ -27,7 +28,7 @@ const shapes = features.map(f => {
 const codes = [...new Set(shapes.map(s => s.code))].sort();
 const countries = codes.map(code => {
   const s = shapes.find(x => x.code === code && x.main) || shapes.find(x => x.code === code);
-  return { c: code, n: s.ru, e: s.en, lat: +s.lat.toFixed(2), lon: +s.lon.toFixed(2) };
+  return { c: code, n: SHORT[code] || s.ru, e: s.en, lat: +s.lat.toFixed(2), lon: +s.lon.toFixed(2) };
 });
 const indexOf = Object.fromEntries(codes.map((c, i) => [c, i]));
 

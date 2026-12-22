@@ -1,0 +1,63 @@
+name: Nyrok
+options:
+  bundleIdPrefix: app.nyrok
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: false
+    CODE_SIGN_STYLE: Manual
+targets:
+  Nyrok:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - path: Shared
+        excludes: ["*.entitlements"]
+      - path: Resources/map
+        type: folder
+      - path: Resources/flags
+        type: folder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.nyrok.client
+        INFOPLIST_FILE: App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: IconLight IconDark
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: true
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+    dependencies:
+      - target: Tunnel
+  Tunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Tunnel
+      - path: Shared
+        excludes: ["*.entitlements"]
+      - path: Resources/geo
+        type: folder
+    settings:
+      base:
+        PRODUCT_NAME: Tunnel
+        PRODUCT_BUNDLE_IDENTIFIER: app.nyrok.client.tunnel
+        INFOPLIST_FILE: Tunnel/Info.plist
+        APPLICATION_EXTENSION_API_ONLY: true
+        OTHER_LDFLAGS: "$(inherited) -lresolv"
+    dependencies:
+      - framework: Frameworks/Engine.xcframework
+        embed: false
+      - sdk: NetworkExtension.framework
+schemes:
+  Nyrok:
+    build:
+      targets:
+        Nyrok: all
+        Tunnel: all
+    run:
+      config: Debug

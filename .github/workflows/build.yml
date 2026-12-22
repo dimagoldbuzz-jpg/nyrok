@@ -39,7 +39,6 @@ jobs:
         with:
           path: Frameworks
           key: engine-${{ env.XRAY }}-${{ hashFiles('Core/engine.go', 'Core/go.mod', 'Core/go.sum') }}
-          restore-keys: engine-${{ env.XRAY }}-
       - id: engine
         if: steps.race.outputs.go == 'true'
         run: test -d Frameworks/Engine.xcframework && echo "ready=true" >> "$GITHUB_OUTPUT" || echo "ready=false" >> "$GITHUB_OUTPUT"

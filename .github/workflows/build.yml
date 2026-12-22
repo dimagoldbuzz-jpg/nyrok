@@ -1,0 +1,122 @@
+name: Сборка
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  XRAY: 676eaf66f8f05d4d558ee7a74b4736623d3feeb9
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+jobs:
+  engine:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - id: ready
+        uses: actions/cache@v4
+        with:
+          path: Frameworks
+          key: engine-${{ env.XRAY }}-${{ hashFiles('Core/engine.go', 'Core/go.mod', 'Core/go.sum', '.github/workflows/build.yml') }}
+      - if: steps.ready.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: Core/go.mod
+      - if: steps.ready.outputs.cache-hit != 'true'
+        working-directory: Core
+        run: |
+          go get github.com/xtls/xray-core@$XRAY
+          go mod tidy
+          go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
+          go get golang.org/x/mobile/bind@latest
+          gomobile bind -target ios,iossimulator -iosversion 16.0 -trimpath -ldflags "-s -w" -o ../Frameworks/Engine.xcframework .
+          du -sh ../Frameworks/Engine.xcframework
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine
+          path: Frameworks
+          retention-days: 3
+  check:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: Core/go.mod
+      - name: Ссылки и настройки
+        run: |
+          swiftc -o /tmp/check Shared/*.swift Tools/check/main.swift
+          /tmp/check /tmp/configs
+      - name: Трафик через туннель
+        working-directory: Core
+        run: |
+          go get github.com/xtls/xray-core@$XRAY
+          go mod tidy
+          go test -c -o /tmp/engine.test .
+          sudo NYROK_CONFIGS=/tmp/configs /tmp/engine.test -test.v -test.timeout 5m
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-sum
+          path: |
+            Core/go.mod
+            Core/go.sum
+          retention-days: 3
+  app:
+    needs: engine
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine
+          path: Frameworks
+      - run: brew install --quiet xcodegen && xcodegen generate
+      - name: IPA
+        run: |
+          set -o pipefail
+          xcodebuild -project Nyrok.xcodeproj -scheme Nyrok -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER build | grep -E "error:|warning: .*swift|\*\* BUILD" || exit 1
+          app=build/Build/Products/Release-iphoneos/Nyrok.app
+          test -f $app/PlugIns/Tunnel.appex/Tunnel
+          codesign -f -s - --entitlements Shared/VPN.entitlements $app/PlugIns/Tunnel.appex
+          codesign -f -s - --entitlements Shared/VPN.entitlements $app
+          codesign -d --entitlements - $app/PlugIns/Tunnel.appex
+          mkdir -p out/Payload && cp -R $app out/Payload/ && cd out && zip -qry Nyrok.ipa Payload && ls -la Nyrok.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nyrok
+          path: out/Nyrok.ipa
+      - name: Снимки экранов
+        run: |
+          set -o pipefail
+          xcodebuild -project Nyrok.xcodeproj -scheme Nyrok -configuration Debug -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath build CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build | grep -E "error:|\*\* BUILD" || exit 1
+          ./Tools/shots.sh build/Build/Products/Debug-iphonesimulator/Nyrok.app shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots
+          retention-days: 14
+          if-no-files-found: ignore
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [app, check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nyrok
+      - run: gh release create "$GITHUB_REF_NAME" Nyrok.ipa --repo "$GITHUB_REPOSITORY" --title "Nyrok ${GITHUB_REF_NAME#v}" --notes "IPA без подписи. Подпиши в ESign или Feather, расширения не удаляй."
+        env:
+          GH_TOKEN: ${{ github.token }}

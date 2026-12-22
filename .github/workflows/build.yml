@@ -30,7 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[]|select(.name=="shots")]|length')
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[]|select(.name|startswith("shots"))]|length')
           [ "$count" = 0 ] && echo "go=true" >> "$GITHUB_OUTPUT" || echo "go=false" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.race.outputs.go == 'true'
@@ -77,7 +77,7 @@ jobs:
         if: steps.race.outputs.go == 'true'
         with:
           overwrite: true
-          name: Nyrok
+          name: Nyrok-${{ matrix.os }}
           path: out/Nyrok.ipa
       - name: Снимки экранов
         if: steps.race.outputs.go == 'true'
@@ -89,7 +89,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           overwrite: true
-          name: shots
+          name: shots-${{ matrix.os }}
           path: shots
           retention-days: 14
           if-no-files-found: ignore
@@ -103,7 +103,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           overwrite: true
-          name: go-sum
+          name: go-sum-${{ matrix.os }}
           path: |
             Core/go.mod
             Core/go.sum

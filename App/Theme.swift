@@ -122,28 +122,6 @@ struct CloseButton: View {
     }
 }
 
-struct RowLabel: View {
-    let title: String
-    let icon: String
-    let color: UInt32
-
-    init(_ title: String, _ icon: String, _ color: UInt32) {
-        self.title = title
-        self.icon = icon
-        self.color = color
-    }
-
-    var body: some View {
-        HStack(spacing: 13) {
-            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(Color(UIColor(hex: color)), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .accessibilityHidden(true)
-            Text(title).foregroundStyle(Color.ink)
-        }
-    }
-}
-
 struct LabeledValue: View {
     let label: String
     let value: String

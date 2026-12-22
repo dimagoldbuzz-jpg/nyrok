@@ -489,7 +489,7 @@ final class GlobeLabels: UIView {
             let label = pool[key] ?? make(key, item)
             label.frame = frame
             label.textColor = UIColor(hex: item.isCountry ? (dark ? 0xE4E6EA : 0x2B2D33) : (dark ? 0xA6AAB3 : 0x5C606A))
-            label.shadowColor = UIColor(hex: dark ? 0x0E0F12 : 0xEFEFF4)
+            label.layer.shadowColor = UIColor(hex: dark ? 0x0E0F12 : 0xEFEFF4).cgColor
             label.alpha = min(1, max(0, (CGFloat(turned.z) - 0.4) * 5))
             return true
         }
@@ -513,7 +513,9 @@ final class GlobeLabels: UIView {
         let label = UILabel()
         label.text = item.text
         label.font = GlobeLabels.font(item.isCountry)
-        label.shadowOffset = CGSize(width: 0, height: 1)
+        label.layer.shadowOffset = .zero
+        label.layer.shadowRadius = 2
+        label.layer.shadowOpacity = 1
         pool[key] = label
         insertSubview(label, at: 0)
         return label

@@ -27,3 +27,5 @@ VLESS (Reality, XHTTP, WebSocket, gRPC, HTTPUpgrade), VMess, Trojan, Shadowsocks
 - [flag-icons](https://github.com/lipis/flag-icons), MIT
 - [v2fly/geoip](https://github.com/v2fly/geoip), CC BY-SA 4.0
 - [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community), MIT
+
+Иконки вставки и сканера взяты из [Telegram iOS](https://github.com/TelegramMessenger/Telegram-iOS).

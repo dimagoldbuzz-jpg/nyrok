@@ -32,8 +32,8 @@ struct ServersView: View {
     private var list: some View {
         List {
             Section {
-                action("Вставить из буфера", "doc.on.clipboard", paste)
-                action("Сканировать QR", "qrcode.viewfinder") { isScanning = true }
+                action("Вставить из буфера", "Paste", paste)
+                action("Сканировать QR", "Scan") { isScanning = true }
             } footer: {
                 if store.subscriptions.isEmpty { Text("Скопируй ссылку на подписку или сервер") }
             }
@@ -62,7 +62,7 @@ struct ServersView: View {
     private func action(_ title: String, _ icon: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 13) {
-                Image(systemName: icon).font(.system(size: 19)).frame(width: 30)
+                Image(icon).resizable().scaledToFit().frame(width: 28, height: 28)
                 Text(title)
             }
             .foregroundStyle(Color.accent)

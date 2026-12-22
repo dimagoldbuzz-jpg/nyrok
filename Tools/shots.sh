@@ -3,7 +3,7 @@ set -e
 app=$1
 out=$2
 mkdir -p "$out"
-device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for k in sorted(d) for x in d[k] if x["name"]=="iPhone 17"][-1])')
+device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; a=[x for k in sorted(d) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone 1")]; b=[x for x in a if x["name"] in ("iPhone 17","iPhone 16")]; print((b or a)[-1]["udid"])')
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b > /dev/null
 xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3

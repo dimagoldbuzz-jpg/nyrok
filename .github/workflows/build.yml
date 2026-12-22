@@ -2,19 +2,17 @@ name: Сборка
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
-concurrency:
-  group: ${{ github.ref }}
-  cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 env:
   XRAY: 676eaf66f8f05d4d558ee7a74b4736623d3feeb9
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 jobs:
   check:
-    runs-on: macos-26
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -50,16 +48,38 @@ jobs:
             Core/go.sum
           retention-days: 3
   app:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            xcode: Xcode_26.6
+          - os: macos-15
+            xcode: Xcode_26.3
+          - os: xcode-27
+            xcode: Xcode_27.1
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 50
+    env:
+      DEVELOPER_DIR: /Applications/${{ matrix.xcode }}.app/Contents/Developer
     steps:
+      - name: Нужна ли ещё сборка
+        id: race
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[]|select(.name=="shots")]|length')
+          [ "$count" = 0 ] && echo "go=true" >> "$GITHUB_OUTPUT" || echo "go=false" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        if: steps.race.outputs.go == 'true'
       - uses: actions/cache@v4
+        if: steps.race.outputs.go == 'true'
         with:
           path: Frameworks
           key: engine-${{ env.XRAY }}-${{ hashFiles('Core/engine.go', 'Core/go.mod', 'Core/go.sum') }}
           restore-keys: engine-${{ env.XRAY }}-
       - id: engine
+        if: steps.race.outputs.go == 'true'
         run: test -d Frameworks/Engine.xcframework && echo "ready=true" >> "$GITHUB_OUTPUT" || echo "ready=false" >> "$GITHUB_OUTPUT"
       - if: steps.engine.outputs.ready == 'false'
         uses: actions/setup-go@v5
@@ -76,7 +96,9 @@ jobs:
           go get golang.org/x/mobile/bind@latest
           gomobile bind -target ios,iossimulator -iosversion 16.0 -trimpath -ldflags "-s -w" -o ../Frameworks/Engine.xcframework .
       - run: brew install --quiet xcodegen && xcodegen generate
+        if: steps.race.outputs.go == 'true'
       - name: IPA
+        if: steps.race.outputs.go == 'true'
         run: |
           set -o pipefail
           xcodebuild -project Nyrok.xcodeproj -scheme Nyrok -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER build | grep -E "error:|warning: .*swift|\*\* BUILD" || exit 1
@@ -87,31 +109,22 @@ jobs:
           codesign -d --entitlements - $app/PlugIns/Tunnel.appex
           mkdir -p out/Payload && cp -R $app out/Payload/ && cd out && zip -qry Nyrok.ipa Payload && ls -la Nyrok.ipa
       - uses: actions/upload-artifact@v4
+        if: steps.race.outputs.go == 'true'
         with:
+          overwrite: true
           name: Nyrok
           path: out/Nyrok.ipa
       - name: Снимки экранов
+        if: steps.race.outputs.go == 'true'
         run: |
           set -o pipefail
-          xcodebuild -project Nyrok.xcodeproj -scheme Nyrok -configuration Debug -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath build CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build | grep -E "error:|\*\* BUILD" || exit 1
+          xcodebuild -project Nyrok.xcodeproj -scheme Nyrok -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build | grep -E "error:|\*\* BUILD" || exit 1
           ./Tools/shots.sh build/Build/Products/Debug-iphonesimulator/Nyrok.app shots
-      - if: always()
+      - if: steps.race.outputs.go == 'true'
         uses: actions/upload-artifact@v4
         with:
+          overwrite: true
           name: shots
           path: shots
           retention-days: 14
           if-no-files-found: ignore
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [app, check]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Nyrok
-      - run: gh release create "$GITHUB_REF_NAME" Nyrok.ipa --repo "$GITHUB_REPOSITORY" --title "Nyrok ${GITHUB_REF_NAME#v}" --notes "IPA без подписи. Подпиши в ESign или Feather, расширения не удаляй."
-        env:
-          GH_TOKEN: ${{ github.token }}

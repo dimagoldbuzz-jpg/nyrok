@@ -187,7 +187,7 @@ final class GlobeCanvas: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         dots = device.makeBuffer(bytes: packed, length: packed.count * 4)
     }
 
-    private var radius: CGFloat { min(bounds.width, bounds.height * 0.62) * 0.46 * zoom }
+    private var radius: CGFloat { min(bounds.width, bounds.height * 0.62) * 0.57 * zoom }
     private var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.height * centerY) }
 
     func show(_ target: GlobePlace?, animated: Bool) {

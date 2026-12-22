@@ -21,6 +21,8 @@ final class PacketTunnel: NEPacketTunnelProvider {
     private let monitor = NWPathMonitor()
     private var config = ""
     private var interface: String?
+    private var wasOffline = false
+    private var addresses: [String: String] = [:]
     private var restart: DispatchWorkItem?
     private let journal = Journal()
 
@@ -30,6 +32,7 @@ final class PacketTunnel: NEPacketTunnelProvider {
                   let config = settings["config"] as? String else { throw TunnelError.noConfig }
             self.config = config
             journal.open()
+            _ = try queue.sync { try Config.mapAddresses(config, resolve) }
             try await setTunnelNetworkSettings(network(dns: settings["dns"] as? String ?? "1.1.1.1"))
             try queue.sync { try startEngine() }
             watchNetwork()
@@ -79,12 +82,15 @@ final class PacketTunnel: NEPacketTunnelProvider {
 
     private func watchNetwork() {
         monitor.pathUpdateHandler = { [weak self] path in
-            guard let self, path.status == .satisfied else { return }
-            let name = path.availableInterfaces.first { $0.type != .other }?.name
-            guard let name, name != self.interface else { return }
-            let first = self.interface == nil
+            guard let self else { return }
+            guard path.status == .satisfied, let name = path.availableInterfaces.first(where: { $0.type != .other })?.name else {
+                self.wasOffline = true
+                return
+            }
+            let isChanged = self.interface != nil && (name != self.interface || self.wasOffline)
             self.interface = name
-            if !first { self.scheduleRestart(delay: 1) }
+            self.wasOffline = false
+            if isChanged { self.scheduleRestart(delay: 1) }
         }
         monitor.start(queue: queue)
     }
@@ -112,16 +118,21 @@ final class PacketTunnel: NEPacketTunnelProvider {
     }
 
     private func resolve(_ host: String) throws -> String {
+        guard let address = addresses[host] ?? lookup(host, AF_INET) ?? lookup(host, AF_INET6) else { throw TunnelError.noAddress(host) }
+        addresses[host] = address
+        return lookup(address, AF_UNSPEC) ?? address
+    }
+
+    private func lookup(_ host: String, _ family: Int32) -> String? {
         var hints = addrinfo()
+        hints.ai_family = family
         hints.ai_socktype = SOCK_STREAM
-        hints.ai_flags = AI_DEFAULT
+        hints.ai_flags = family == AF_UNSPEC ? AI_DEFAULT : 0
         var list: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { throw TunnelError.noAddress(host) }
+        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return nil }
         defer { freeaddrinfo(list) }
         var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-        guard getnameinfo(first.pointee.ai_addr, first.pointee.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 else {
-            throw TunnelError.noAddress(host)
-        }
+        guard getnameinfo(first.pointee.ai_addr, first.pointee.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 else { return nil }
         return String(cString: buffer)
     }
 

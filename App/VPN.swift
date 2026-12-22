@@ -26,7 +26,10 @@ final class VPN: ObservableObject {
             let connection = note.object as? NEVPNConnection
             Task { @MainActor in self?.changed(connection) }
         }
-        Task { try? await prepare() }
+        Task {
+            try? await prepare()
+            changed(manager?.connection)
+        }
     }
 
     private static var extensionID: String? {
@@ -37,7 +40,6 @@ final class VPN: ObservableObject {
 
     private func prepare() async throws {
         if manager == nil { manager = try await NETunnelProviderManager.loadAllFromPreferences().first }
-        if let manager { changed(manager.connection) }
     }
 
     func toggle(_ server: Server?) async {

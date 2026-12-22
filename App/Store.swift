@@ -87,8 +87,9 @@ final class Store: ObservableObject {
         updating.insert(id)
         defer { updating.remove(id) }
         do {
-            let loaded = try await Loader.load(current)
+            var loaded = try await Loader.load(current)
             guard let index = subscriptions.firstIndex(where: { $0.id == id }) else { return }
+            loaded.hidden = subscriptions[index].hidden.intersection(loaded.servers.map(\.id))
             subscriptions[index] = loaded
             failures[id] = nil
             save()

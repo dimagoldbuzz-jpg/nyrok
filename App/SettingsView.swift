@@ -32,7 +32,7 @@ struct SettingsView: View {
                 }
                 Section {
                     Picker("Обновлять подписки", selection: $interval) {
-                        Text("При каждом запуске").tag(1)
+                        Text("Раз в час").tag(1)
                         Text("Раз в 12 часов").tag(12)
                         Text("Раз в сутки").tag(24)
                         Text("Вручную").tag(0)

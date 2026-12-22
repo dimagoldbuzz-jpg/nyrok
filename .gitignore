@@ -1,0 +1,7 @@
+build/
+*.xcodeproj
+Frameworks/
+.DS_Store
+*.ipa
+*.p12
+*.mobileprovision

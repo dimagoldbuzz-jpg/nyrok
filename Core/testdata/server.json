@@ -1,0 +1,10 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    { "listen": "127.0.0.1", "port": 21001, "protocol": "vless", "settings": { "clients": [{ "id": "b831381d-6324-4d53-ad4f-8cda48b30811" }], "decryption": "none" }, "streamSettings": { "network": "xhttp", "xhttpSettings": { "path": "/live" } } },
+    { "listen": "127.0.0.1", "port": 21002, "protocol": "shadowsocks", "settings": { "method": "aes-256-gcm", "password": "nyrok-test", "network": "tcp,udp" } },
+    { "listen": "127.0.0.1", "port": 21003, "protocol": "trojan", "settings": { "clients": [{ "password": "nyrok-test" }] } },
+    { "listen": "127.0.0.1", "port": 21004, "protocol": "vmess", "settings": { "clients": [{ "id": "b831381d-6324-4d53-ad4f-8cda48b30811" }] }, "streamSettings": { "network": "ws", "wsSettings": { "path": "/live" } } }
+  ],
+  "outbounds": [{ "protocol": "freedom", "settings": { "redirect": "TARGET" } }]
+}
